@@ -21,6 +21,11 @@
 // 10. 阶段回调（OnStage）返回失败的 HRESULT 表示插件无法继续工作：宿主把它标为出错，不再向它派发任何回调。
 //     遇到不认识的阶段编号必须返回 S_OK。
 // 11. 本头文件用 __declspec(uuid) 与 __uuidof，要求 MSVC 或兼容它的编译器（如 clang-cl）。
+// 12. 由插件实现并交给宿主的事件接收对象（IInkeysBarComponentSink、IInkeysSettingsSink）与回调对象一样，
+//     只在插件工作线程上被调用，引用计数规则同第 9 条。事件是排队送达的：收到时宿主一侧的状态可能已经又变了，
+//     需要当前值时应重新读取。
+// 13. 宿主交给插件的句柄对象（IInkeysBarComponent、IInkeysPolicyToken）：最后一次 Release 等同于
+//     调用它的 Remove / Revoke。插件停止后这些对象的方法返回失败，宿主会自动撤掉它们代表的东西。
 #pragma once
 
 #include <stdint.h>
@@ -32,7 +37,7 @@
 // 兼容判断：主版本必须相等；插件的次版本不得高于宿主的次版本；修订号不参与判断。
 // 主版本为 0 期间接口尚未冻结，次版本也必须完全相等。
 #define INKEYS_PLUGIN_ABI_MAJOR 0
-#define INKEYS_PLUGIN_ABI_MINOR 1
+#define INKEYS_PLUGIN_ABI_MINOR 2
 #define INKEYS_PLUGIN_ABI_PATCH 0
 
 struct InkeysPluginAbiVersion
@@ -77,6 +82,33 @@ struct InkeysPluginAbiVersion
 #define INKEYS_SERVICE_PATHS_VERSION     1u
 #define INKEYS_SERVICE_TASKS_VERSION     1u
 #define INKEYS_SERVICE_HOST_INFO_VERSION 1u
+
+// 0.2.0 新增的服务
+#define INKEYS_SERVICE_BAR      L"inkeys.bar"
+#define INKEYS_SERVICE_SETTINGS L"inkeys.settings"
+#define INKEYS_SERVICE_POLICY   L"inkeys.policy"
+
+#define INKEYS_SERVICE_BAR_VERSION      1u
+#define INKEYS_SERVICE_SETTINGS_VERSION 1u
+#define INKEYS_SERVICE_POLICY_VERSION   1u
+
+// 主栏所在环境（InkeysBarClick::environment）
+#define INKEYS_BAR_ENVIRONMENT_DESKTOP    1u // 桌面主栏（含放映时）
+#define INKEYS_BAR_ENVIRONMENT_WHITEBOARD 2u // 白板主栏
+
+// 功能点（IInkeysPolicy::Deny 的 featureId）。命名规则：小写、点分，“域.动作[:对象]”。
+#define INKEYS_FEATURE_ANNOTATION_ENTER  L"annotation.enter" // 开始批注，以及在批注工具之间切换
+#define INKEYS_FEATURE_BAR_BUTTON_PREFIX L"bar.button:"      // 后接主栏组件的完整 ID
+
+// 插件自定义错误之外，宿主服务常用的失败码（都是标准 HRESULT）：
+//   E_INVALIDARG                                  参数不合法（空指针、越界、格式不对）
+//   HRESULT_FROM_WIN32(ERROR_NOT_FOUND)           找不到指定的条目或功能点
+//   HRESULT_FROM_WIN32(ERROR_DATATYPE_MISMATCH)   条目的类型与所调用的方法不符
+//   HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)      同名的东西已经存在
+//   HRESULT_FROM_WIN32(ERROR_INVALID_STATE)       插件已停止，句柄已失效；或在启动回调之前调用
+//   HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_QUOTA)    超过数量上限（例如每个插件的组件数）
+//   HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)      找不到指定的文件（例如图标）
+//   E_FAIL                                        文件读不了或内容不合要求（例如图标不是合法的 SVG 或 PNG）
 
 // ---------------------------------------------------------------------------
 // 基础接口
@@ -189,6 +221,131 @@ IInkeysHostInfo : public IUnknown
 
 	// 当前界面语言的标记，例如 zh-CN、en-US。
 	virtual HRESULT STDMETHODCALLTYPE GetLanguage(IInkeysString** languageTag) = 0;
+};
+
+// ---------------------------------------------------------------------------
+// 主栏组件（inkeys.bar v1）
+// ---------------------------------------------------------------------------
+
+// 注册一个主栏组件所需的描述。字符串只在调用期间有效，宿主会复制。
+// 长度上限（UTF-16 码元）：title 64、label 32、description 256，超出部分截断。
+// iconPath 按 UTF-8 编码后不超过 240 字节，超出则失败。
+struct InkeysBarComponentDesc
+{
+	uint32_t size;              // 调用方填 sizeof(InkeysBarComponentDesc)
+	uint32_t reserved;          // 置 0
+	const wchar_t* localId;     // 本地 ID：1–64 个字符，只含字母、数字、'-'、'_'。完整 ID 为“插件ID.本地ID”
+	const wchar_t* title;       // 设置里组件库显示的名称，必填
+	const wchar_t* label;       // 主栏按钮下方的短文字，可为空
+	const wchar_t* description; // 组件库里的说明，可为空
+	const wchar_t* iconPath;    // 图标文件，相对插件目录，扩展名 .svg 或 .png，必填
+};
+
+// 一次点击的信息。
+struct InkeysBarClick
+{
+	uint32_t size;        // 宿主填 sizeof(InkeysBarClick)
+	uint32_t environment; // 取 INKEYS_BAR_ENVIRONMENT_*
+};
+
+// 由插件实现：接收组件的点击。在插件工作线程上执行，不会阻塞主栏。
+struct __declspec(uuid("2D3E4C72-19EF-4352-9E74-CD193C703461")) __declspec(novtable)
+IInkeysBarComponentSink : public IUnknown
+{
+	virtual HRESULT STDMETHODCALLTYPE OnClick(const InkeysBarClick* click) = 0;
+};
+
+// 已注册的组件。可从任意线程调用；改动会在主栏的下一帧生效。
+struct __declspec(uuid("A063BF86-3A77-4046-8CF2-C57C80718F0F")) __declspec(novtable)
+IInkeysBarComponent : public IUnknown
+{
+	// 是否可点。禁用时按钮灰显且不产生点击。默认可点。
+	virtual HRESULT STDMETHODCALLTYPE SetEnabled(BOOL enabled) = 0;
+
+	// 是否显示为选中。禁用优先于选中。默认不选中。
+	virtual HRESULT STDMETHODCALLTYPE SetSelected(BOOL selected) = 0;
+
+	// 改主栏按钮下方的短文字；传空指针恢复注册时的文字。
+	virtual HRESULT STDMETHODCALLTYPE SetLabel(const wchar_t* label) = 0;
+
+	// 注销组件。按钮从主栏与组件库消失；用户布局里的位置保留，同一 ID 再次注册时回到原位。
+	virtual HRESULT STDMETHODCALLTYPE Remove() = 0;
+};
+
+struct __declspec(uuid("44CA82A6-7245-4267-8BF8-40D113B21FD3")) __declspec(novtable)
+IInkeysBar : public IUnknown
+{
+	// 注册一个组件。图标在此时读入：SVG 须为 UTF-8 文本（不超过 256 KiB），其中的主题占位色会随深浅色替换；
+	// PNG 不超过 1 MiB，按原样绘制并保留透明通道。每个插件最多 16 个组件。
+	// 注册后组件出现在设置的组件库里，由用户决定是否加入主栏。
+	virtual HRESULT STDMETHODCALLTYPE RegisterComponent(
+		const InkeysBarComponentDesc* desc, IInkeysBarComponentSink* sink,
+		IInkeysBarComponent** component) = 0;
+};
+
+// ---------------------------------------------------------------------------
+// 设置项（inkeys.settings v1）
+// ---------------------------------------------------------------------------
+// 设置项由插件目录里的声明文件给出（清单的 settings 字段），宿主负责画界面与保存。
+// 条目类型与取值方法的对应：toggle → Bool；integer → Int；slider、number → Number；
+// select（值为选项的 value）、text → String；button、section、note 没有值。
+
+// 由插件实现：接收设置项的事件。在插件工作线程上执行。
+struct __declspec(uuid("78362710-A93B-43FA-BF98-C8B84B5DED4C")) __declspec(novtable)
+IInkeysSettingsSink : public IUnknown
+{
+	// 用户在设置页改了某一项的值。插件自己调用 Set* 不会触发。
+	virtual HRESULT STDMETHODCALLTYPE OnChanged(const wchar_t* itemId) = 0;
+
+	// 用户点了某个按钮项。
+	virtual HRESULT STDMETHODCALLTYPE OnButton(const wchar_t* itemId) = 0;
+};
+
+struct __declspec(uuid("3844FC8A-1174-4286-95DE-4B90CD7A3563")) __declspec(novtable)
+IInkeysSettings : public IUnknown
+{
+	// 读当前值（用户没改过时是声明里的默认值）。
+	virtual HRESULT STDMETHODCALLTYPE GetBool(const wchar_t* itemId, BOOL* value) = 0;
+	virtual HRESULT STDMETHODCALLTYPE GetInt(const wchar_t* itemId, int64_t* value) = 0;
+	virtual HRESULT STDMETHODCALLTYPE GetNumber(const wchar_t* itemId, double* value) = 0;
+	virtual HRESULT STDMETHODCALLTYPE GetString(const wchar_t* itemId, IInkeysString** value) = 0;
+
+	// 写值。超出声明的范围、不是声明里的选项、超过文本长度上限时返回 E_INVALIDARG。宿主负责保存。
+	virtual HRESULT STDMETHODCALLTYPE SetBool(const wchar_t* itemId, BOOL value) = 0;
+	virtual HRESULT STDMETHODCALLTYPE SetInt(const wchar_t* itemId, int64_t value) = 0;
+	virtual HRESULT STDMETHODCALLTYPE SetNumber(const wchar_t* itemId, double value) = 0;
+	virtual HRESULT STDMETHODCALLTYPE SetString(const wchar_t* itemId, const wchar_t* value) = 0;
+
+	// 某一项在设置页上是否可操作。只影响界面，不影响读写。本次运行有效，不保存。
+	virtual HRESULT STDMETHODCALLTYPE SetItemEnabled(const wchar_t* itemId, BOOL enabled) = 0;
+
+	// 改某一项的说明文字（例如显示校验结果）；传空指针恢复声明里的说明。本次运行有效，不保存。
+	virtual HRESULT STDMETHODCALLTYPE SetItemDescription(const wchar_t* itemId, const wchar_t* description) = 0;
+
+	// 订阅事件。每个插件只有一个接收对象，再次调用即替换；传空指针取消订阅。
+	virtual HRESULT STDMETHODCALLTYPE Subscribe(IInkeysSettingsSink* sink) = 0;
+};
+
+// ---------------------------------------------------------------------------
+// 策略开关（inkeys.policy v1）
+// ---------------------------------------------------------------------------
+
+// 一次“禁用”的凭据。
+struct __declspec(uuid("3BA9304F-108F-4313-9178-3B6E1A859B80")) __declspec(novtable)
+IInkeysPolicyToken : public IUnknown
+{
+	// 解除这次禁用。重复调用无害。
+	virtual HRESULT STDMETHODCALLTYPE Revoke() = 0;
+};
+
+struct __declspec(uuid("1477BEB6-11D5-4F6F-89E2-D8B8D31B837A")) __declspec(novtable)
+IInkeysPolicy : public IUnknown
+{
+	// 禁用一个功能点，featureId 取 INKEYS_FEATURE_*。reason 是给用户看的一句原因，必填。
+	// 多个插件可以同时禁用同一个功能点，全部解除后才恢复。
+	// 不认识的功能点返回 HRESULT_FROM_WIN32(ERROR_NOT_FOUND)。
+	virtual HRESULT STDMETHODCALLTYPE Deny(
+		const wchar_t* featureId, const wchar_t* reason, IInkeysPolicyToken** token) = 0;
 };
 
 // ---------------------------------------------------------------------------

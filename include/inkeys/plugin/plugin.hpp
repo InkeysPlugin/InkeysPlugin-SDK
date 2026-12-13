@@ -1,6 +1,7 @@
 ﻿// Inkeys 插件 SDK：C++ 便利封装（纯头文件）
 //
-// 在 abi.h 之上提供：智能指针、插件基类、回调入口的异常屏障、导出入口函数的宏。
+// 在 abi.h 之上提供：智能指针、插件基类、回调入口的异常屏障、导出入口函数的宏，
+// 以及主栏组件、设置项、策略开关三项服务的封装。
 // 这里可以随意使用 C++ 标准库——它们只存在于插件自己的 DLL 里，不会越过二进制边界。
 //
 // 最小用法：
@@ -163,10 +164,132 @@ namespace inkeys::plugin
 	};
 
 	// -----------------------------------------------------------------------
+	// 主栏组件（inkeys.bar）
+	// -----------------------------------------------------------------------
+	// 一次点击的信息。
+	struct BarClick
+	{
+		uint32_t environment = INKEYS_BAR_ENVIRONMENT_DESKTOP; // 取 INKEYS_BAR_ENVIRONMENT_*
+		bool InWhiteboard() const noexcept { return environment == INKEYS_BAR_ENVIRONMENT_WHITEBOARD; }
+	};
+
+	// 用 std::function 实现的点击接收对象。宿主只在插件工作线程上调用它。
+	class FunctionBarSink final : public Implements<IInkeysBarComponentSink>
+	{
+	public:
+		FunctionBarSink(std::function<void(const BarClick&)> function, Logger logger)
+			: function_(std::move(function)), logger_(std::move(logger)) {}
+		HRESULT STDMETHODCALLTYPE OnClick(const InkeysBarClick* click) override
+		{
+			const HRESULT result = Guard([this, click]
+			{
+				BarClick info;
+				if (click && click->size >= sizeof(InkeysBarClick)) info.environment = click->environment;
+				if (function_) function_(info);
+			});
+			if (FAILED(result)) logger_.Error(L"主栏组件的点击回调抛出了未处理的异常");
+			return result;
+		}
+
+	private:
+		std::function<void(const BarClick&)> function_;
+		Logger logger_;
+	};
+
+	// 已注册的主栏组件：可移动、不可复制，析构或 Remove() 即注销。各方法可在任意线程调用，
+	// 改动在主栏的下一帧生效；句柄为空、插件已停止时返回 false。
+	class BarComponent
+	{
+	public:
+		BarComponent() noexcept = default;
+		explicit BarComponent(Ref<IInkeysBarComponent> component) noexcept : component_(std::move(component)) {}
+		BarComponent(const BarComponent&) = delete;
+		BarComponent& operator=(const BarComponent&) = delete;
+		BarComponent(BarComponent&&) noexcept = default;
+		BarComponent& operator=(BarComponent&& other) noexcept
+		{
+			if (this != &other) { Remove(); component_ = std::move(other.component_); }
+			return *this;
+		}
+		~BarComponent() { Remove(); }
+
+		explicit operator bool() const noexcept { return static_cast<bool>(component_); }
+
+		// 是否可点。禁用时按钮灰显且不产生点击。
+		bool SetEnabled(bool enabled) const noexcept
+		{
+			return component_ && SUCCEEDED(component_->SetEnabled(enabled ? TRUE : FALSE));
+		}
+		// 是否显示为选中。禁用优先于选中。
+		bool SetSelected(bool selected) const noexcept
+		{
+			return component_ && SUCCEEDED(component_->SetSelected(selected ? TRUE : FALSE));
+		}
+		// 改按钮下方的短文字。
+		bool SetLabel(std::wstring_view label) const noexcept
+		{
+			if (!component_) return false;
+			// 接口要求以 0 结尾；string_view 不保证，所以复制一份。
+			try { const std::wstring text(label); return SUCCEEDED(component_->SetLabel(text.c_str())); }
+			catch (...) { return false; }
+		}
+		// 恢复注册时的短文字。
+		bool ResetLabel() const noexcept
+		{
+			return component_ && SUCCEEDED(component_->SetLabel(nullptr));
+		}
+		// 注销：按钮从主栏与组件库消失；用户布局里的位置保留，同一 ID 再次注册时回到原位。
+		void Remove() noexcept
+		{
+			if (!component_) return;
+			(void)component_->Remove();
+			component_.Reset();
+		}
+
+	private:
+		Ref<IInkeysBarComponent> component_;
+	};
+
+	// -----------------------------------------------------------------------
+	// 策略开关（inkeys.policy）
+	// -----------------------------------------------------------------------
+	// 一次“禁用”的凭据：可移动、不可复制，析构或 Revoke() 即解除。
+	class PolicyToken
+	{
+	public:
+		PolicyToken() noexcept = default;
+		explicit PolicyToken(Ref<IInkeysPolicyToken> token) noexcept : token_(std::move(token)) {}
+		PolicyToken(const PolicyToken&) = delete;
+		PolicyToken& operator=(const PolicyToken&) = delete;
+		PolicyToken(PolicyToken&&) noexcept = default;
+		PolicyToken& operator=(PolicyToken&& other) noexcept
+		{
+			if (this != &other) { Revoke(); token_ = std::move(other.token_); }
+			return *this;
+		}
+		~PolicyToken() { Revoke(); }
+
+		// 是否持有一次生效中的禁用。
+		explicit operator bool() const noexcept { return static_cast<bool>(token_); }
+
+		void Revoke() noexcept
+		{
+			if (!token_) return;
+			(void)token_->Revoke();
+			token_.Reset();
+		}
+
+	private:
+		Ref<IInkeysPolicyToken> token_;
+	};
+
+	// -----------------------------------------------------------------------
 	// 插件基类
 	// -----------------------------------------------------------------------
 	// 派生类按需重写 OnStartup / OnReady / OnShutdown。三者都在插件工作线程上执行；
 	// 抛出的异常会被接住并记入日志，其中 OnStartup 抛异常视为插件初始化失败。
+	// 主栏组件、设置项、策略开关三项服务是 0.2.0 加入的：宿主没有某项服务时，对应的方法安静地失败
+	// （注册与禁用返回空句柄，读设置返回调用方给的默认值，写设置返回 false），不抛异常。
 	class PluginBase : public Implements<IInkeysPlugin>
 	{
 	public:
@@ -187,6 +310,13 @@ namespace inkeys::plugin
 					__uuidof(IInkeysTasks), reinterpret_cast<void**>(tasks_.Put()));
 				(void)host_->QueryService(INKEYS_SERVICE_HOST_INFO, INKEYS_SERVICE_HOST_INFO_VERSION,
 					__uuidof(IInkeysHostInfo), reinterpret_cast<void**>(hostInfo_.Put()));
+				// 以下三项取不到就保持为空，相关方法各自降级。
+				(void)host_->QueryService(INKEYS_SERVICE_BAR, INKEYS_SERVICE_BAR_VERSION,
+					__uuidof(IInkeysBar), reinterpret_cast<void**>(bar_.Put()));
+				(void)host_->QueryService(INKEYS_SERVICE_SETTINGS, INKEYS_SERVICE_SETTINGS_VERSION,
+					__uuidof(IInkeysSettings), reinterpret_cast<void**>(settings_.Put()));
+				(void)host_->QueryService(INKEYS_SERVICE_POLICY, INKEYS_SERVICE_POLICY_VERSION,
+					__uuidof(IInkeysPolicy), reinterpret_cast<void**>(policy_.Put()));
 			});
 		}
 
@@ -194,7 +324,12 @@ namespace inkeys::plugin
 		{
 			return Report(L"OnStage", Guard([this, stage]
 			{
-				if (stage == INKEYS_STAGE_STARTUP) OnStartup();
+				if (stage == INKEYS_STAGE_STARTUP)
+				{
+					// 先订阅设置项事件，再进派生类的启动回调。
+					SubscribeSettings();
+					OnStartup();
+				}
 				else if (stage == INKEYS_STAGE_READY) OnReady();
 				// 不认识的阶段直接忽略，保证在更新的宿主上仍能工作。
 			}));
@@ -217,6 +352,16 @@ namespace inkeys::plugin
 		virtual void OnReady() {}
 		// 退出：保存数据、停掉自己的线程。必须在 deadlineMs 内返回。
 		virtual void OnShutdown(const ShutdownContext&) {}
+		// 用户在设置页改了某一项的值（插件自己写入不会触发）。事件是排队送达的，需要当前值时重新读取。
+		virtual void OnSettingChanged(const std::wstring& /*itemId*/) {}
+		// 用户点了设置页上的某个按钮项。
+		virtual void OnSettingButton(const std::wstring& /*itemId*/) {}
+
+		~PluginBase() override
+		{
+			// 接收对象可能比插件对象活得久（宿主还持有它的引用）：断开回指，之后到达的事件直接忽略。
+			if (settingsSink_) settingsSink_->Detach();
+		}
 
 		// ---- 宿主能力 ----
 		IInkeysHost* Host() const noexcept { return host_.Get(); }
@@ -280,7 +425,158 @@ namespace inkeys::plugin
 			if (tasks_ && timerId != 0) (void)tasks_->CancelTimer(timerId);
 		}
 
+		// ---- 主栏组件 ----
+		// 注册一个主栏组件，请在 OnStartup 或之后调用。
+		//   localId      本地 ID：1–64 个字符，只含字母、数字、'-'、'_'；完整 ID 为“插件ID.本地ID”
+		//   title        设置里组件库显示的名称，必填
+		//   label        主栏按钮下方的短文字，可为空
+		//   description  组件库里的说明，可为空
+		//   iconPath     图标文件，相对插件目录，扩展名 .svg 或 .png
+		//   onClick      点击处理，在插件工作线程上执行，不会阻塞主栏
+		// 失败时返回空的 BarComponent（宿主没有这项能力、参数不合法、图标读不出、ID 重复、数量超限）；
+		// 需要原因时传 error。注册成功后组件出现在组件库里，是否加入主栏由用户决定。
+		BarComponent RegisterBarComponent(const std::wstring& localId, const std::wstring& title, const std::wstring& label,
+			const std::wstring& description, const std::wstring& iconPath, std::function<void(const BarClick&)> onClick,
+			HRESULT* error = nullptr) const noexcept
+		{
+			HRESULT result = E_NOINTERFACE;
+			Ref<IInkeysBarComponent> component;
+			if (bar_)
+			{
+				try
+				{
+					// 接收对象先由这里持有；宿主受理时自己再 AddRef，本函数返回时这里的引用随之放掉。
+					const auto sink = Ref<IInkeysBarComponentSink>::Attach(new FunctionBarSink(std::move(onClick), logger_));
+					InkeysBarComponentDesc desc{};
+					desc.size = sizeof(desc);
+					desc.localId = localId.c_str();
+					desc.title = title.c_str();
+					desc.label = label.empty() ? nullptr : label.c_str();
+					desc.description = description.empty() ? nullptr : description.c_str();
+					desc.iconPath = iconPath.c_str();
+					result = bar_->RegisterComponent(&desc, sink.Get(), component.Put());
+				}
+				catch (const std::bad_alloc&) { result = E_OUTOFMEMORY; }
+				catch (...) { result = E_FAIL; }
+			}
+			if (error) *error = result;
+			return BarComponent(FAILED(result) ? Ref<IInkeysBarComponent>() : std::move(component));
+		}
+
+		// ---- 设置项 ----
+		// 设置项由插件目录里的声明文件给出（清单的 settings 字段），宿主负责画界面与保存。
+		// 读：取不到时（宿主没有这项能力、没有这一项、类型不符）返回 fallback。
+		// 类型对应：toggle → Bool；integer → Int；slider、number → Number；select（选项的 value）、text → String。
+		bool GetSettingBool(const std::wstring& itemId, bool fallback) const noexcept
+		{
+			BOOL value = FALSE;
+			return settings_ && SUCCEEDED(settings_->GetBool(itemId.c_str(), &value)) ? value != FALSE : fallback;
+		}
+		int64_t GetSettingInt(const std::wstring& itemId, int64_t fallback) const noexcept
+		{
+			int64_t value = 0;
+			return settings_ && SUCCEEDED(settings_->GetInt(itemId.c_str(), &value)) ? value : fallback;
+		}
+		double GetSettingNumber(const std::wstring& itemId, double fallback) const noexcept
+		{
+			double value = 0;
+			return settings_ && SUCCEEDED(settings_->GetNumber(itemId.c_str(), &value)) ? value : fallback;
+		}
+		std::wstring GetSettingString(const std::wstring& itemId, const std::wstring& fallback) const
+		{
+			IInkeysString* value = nullptr;
+			return settings_ && SUCCEEDED(settings_->GetString(itemId.c_str(), &value)) ? TakeString(value) : fallback;
+		}
+		// 写：成功返回 true。超出声明的范围、不是声明里的选项、宿主没有这项能力时返回 false。
+		bool SetSettingBool(const std::wstring& itemId, bool value) const noexcept
+		{
+			return settings_ && SUCCEEDED(settings_->SetBool(itemId.c_str(), value ? TRUE : FALSE));
+		}
+		bool SetSettingInt(const std::wstring& itemId, int64_t value) const noexcept
+		{
+			return settings_ && SUCCEEDED(settings_->SetInt(itemId.c_str(), value));
+		}
+		bool SetSettingNumber(const std::wstring& itemId, double value) const noexcept
+		{
+			return settings_ && SUCCEEDED(settings_->SetNumber(itemId.c_str(), value));
+		}
+		bool SetSettingString(const std::wstring& itemId, const std::wstring& value) const noexcept
+		{
+			return settings_ && SUCCEEDED(settings_->SetString(itemId.c_str(), value.c_str()));
+		}
+		// 某一项在设置页上是否可操作。只影响界面，本次运行有效。
+		bool SetSettingEnabled(const std::wstring& itemId, bool enabled) const noexcept
+		{
+			return settings_ && SUCCEEDED(settings_->SetItemEnabled(itemId.c_str(), enabled ? TRUE : FALSE));
+		}
+		// 改某一项的说明文字（例如显示“已连接”），本次运行有效。
+		bool SetSettingDescription(const std::wstring& itemId, const std::wstring& description) const noexcept
+		{
+			return settings_ && SUCCEEDED(settings_->SetItemDescription(itemId.c_str(), description.c_str()));
+		}
+		// 恢复声明里的说明文字。
+		bool ResetSettingDescription(const std::wstring& itemId) const noexcept
+		{
+			return settings_ && SUCCEEDED(settings_->SetItemDescription(itemId.c_str(), nullptr));
+		}
+
+		// ---- 策略开关 ----
+		// 禁用一个功能点：featureId 取 INKEYS_FEATURE_*，reason 是给用户看的一句原因（必填）。
+		// 返回的凭据析构或 Revoke() 即解除；多个插件可以同时禁用同一个功能点，全部解除后才恢复。
+		// 失败时返回空凭据（宿主没有这项能力、不认识的功能点）；需要原因时传 error。
+		PolicyToken DenyFeature(const std::wstring& featureId, const std::wstring& reason, HRESULT* error = nullptr) const noexcept
+		{
+			HRESULT result = E_NOINTERFACE;
+			Ref<IInkeysPolicyToken> token;
+			if (policy_) result = policy_->Deny(featureId.c_str(), reason.c_str(), token.Put());
+			if (error) *error = result;
+			return PolicyToken(FAILED(result) ? Ref<IInkeysPolicyToken>() : std::move(token));
+		}
+		// 禁用一个主栏按钮，componentId 是组件的完整 ID（内置按钮或插件组件都可以）。
+		PolicyToken DenyBarButton(const std::wstring& componentId, const std::wstring& reason, HRESULT* error = nullptr) const noexcept
+		{
+			try { return DenyFeature(std::wstring(INKEYS_FEATURE_BAR_BUTTON_PREFIX) + componentId, reason, error); }
+			catch (...)
+			{
+				if (error) *error = E_OUTOFMEMORY;
+				return PolicyToken();
+			}
+		}
+
 	private:
+		// 设置项事件的接收对象：把宿主的通知转给上面两个虚函数。
+		class SettingsSink final : public Implements<IInkeysSettingsSink>
+		{
+		public:
+			explicit SettingsSink(PluginBase* owner) noexcept : owner_(owner) {}
+			void Detach() noexcept { owner_ = nullptr; }
+			HRESULT STDMETHODCALLTYPE OnChanged(const wchar_t* itemId) override
+			{
+				return Dispatch(L"OnSettingChanged", itemId, &PluginBase::OnSettingChanged);
+			}
+			HRESULT STDMETHODCALLTYPE OnButton(const wchar_t* itemId) override
+			{
+				return Dispatch(L"OnSettingButton", itemId, &PluginBase::OnSettingButton);
+			}
+
+		private:
+			HRESULT Dispatch(const wchar_t* where, const wchar_t* itemId, void (PluginBase::*handler)(const std::wstring&)) noexcept
+			{
+				PluginBase* const owner = owner_;
+				if (!owner || !itemId) return S_OK;
+				return owner->Report(where, Guard([&] { (owner->*handler)(std::wstring(itemId)); }));
+			}
+
+			PluginBase* owner_;
+		};
+
+		void SubscribeSettings()
+		{
+			if (!settings_ || settingsSink_) return;
+			settingsSink_ = Ref<SettingsSink>::Attach(new SettingsSink(this));
+			if (FAILED(settings_->Subscribe(settingsSink_.Get()))) settingsSink_.Reset();
+		}
+
 		HRESULT Report(const wchar_t* where, HRESULT result) const noexcept
 		{
 			if (FAILED(result))
@@ -295,6 +591,10 @@ namespace inkeys::plugin
 		Ref<IInkeysPaths> paths_;
 		Ref<IInkeysTasks> tasks_;
 		Ref<IInkeysHostInfo> hostInfo_;
+		Ref<IInkeysBar> bar_;
+		Ref<IInkeysSettings> settings_;
+		Ref<IInkeysPolicy> policy_;
+		Ref<SettingsSink> settingsSink_;
 		Logger logger_;
 	};
 

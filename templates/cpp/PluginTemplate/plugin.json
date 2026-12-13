@@ -5,8 +5,10 @@
   "name": "模板插件",
   "description": "Inkeys 插件的空白模板。",
   "version": "0.1.0",
-  "author": "你的名字",
-  "sdk": "0.1.0",
+  "authors": [
+    { "name": "你的名字" }
+  ],
+  "sdk": "0.2.0",
   "entry": {
     "type": "native",
     "win32": "bin/x86/PluginTemplate.dll",

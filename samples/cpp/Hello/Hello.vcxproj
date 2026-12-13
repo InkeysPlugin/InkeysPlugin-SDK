@@ -98,6 +98,17 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="plugin.json" />
+    <!-- 设置项声明文件（清单的 settings 字段指向它）：同样随插件携带。 -->
+    <None Include="settings.json">
+      <InkeysPluginContent>true</InkeysPluginContent>
+    </None>
+    <!-- 随插件携带的资源（这里是主栏组件的图标）：标了 InkeysPluginContent 的文件按原来的相对路径复制进插件目录。 -->
+    <None Include="icons\counter.svg">
+      <InkeysPluginContent>true</InkeysPluginContent>
+    </None>
+    <None Include="icons\pause.png">
+      <InkeysPluginContent>true</InkeysPluginContent>
+    </None>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <!-- Inkeys 插件 SDK 的共享目标：生成前检查清单，生成后摆成标准插件目录。 -->

@@ -1,0 +1,219 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Inkeys 插件设置项声明",
+  "description": "插件目录里的设置项声明文件（清单 plugin.json 的 settings 字段指向它）。宿主按这份声明在插件详情页画出设置项，并把取值保存到插件数据目录的 Data\\settings.json。文件为 UTF-8 JSON，不超过 256 KiB。任何一处不合法，整份声明作废：插件照常加载，但没有设置项。未列出的键会被宿主忽略。",
+  "type": "object",
+  "required": [ "version", "items" ],
+  "properties": {
+    "$schema": {
+      "description": "本文件所用 JSON Schema 的位置，供编辑器补全与校验；宿主忽略此字段。",
+      "type": "string"
+    },
+    "version": {
+      "description": "声明格式的版本，当前只有 1。",
+      "type": "integer",
+      "enum": [ 1 ]
+    },
+    "items": {
+      "description": "设置项，按这里的顺序从上到下显示。最多 200 项。",
+      "type": "array",
+      "maxItems": 200,
+      "items": { "$ref": "#/definitions/item" }
+    }
+  },
+  "definitions": {
+    "text": {
+      "description": "一段文字。可以直接写字符串；也可以写成“语言标记 → 字符串”的对象来提供多种语言，取值顺序：当前界面语言、同主语言的任一项、en-US、按语言标记排序的第一项。",
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "propertyNames": { "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$" },
+          "additionalProperties": { "type": "string" },
+          "examples": [ { "zh-CN": "启用", "en-US": "Enable" } ]
+        }
+      ]
+    },
+    "requiredText": {
+      "description": "必填的文字：写成字符串时不能为空；写成多语言对象时每种语言都不能为空。",
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "propertyNames": { "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$" },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        }
+      ]
+    },
+    "id": {
+      "description": "条目 ID，插件用它读写这一项。1–64 个字符，只含字母、数字、- 和 _；在文件内不得重复。",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "title": {
+      "description": "标题。超过 128 个 UTF-16 码元的部分被截掉。",
+      "$ref": "#/definitions/requiredText"
+    },
+    "description": {
+      "description": "标题下方的说明，可以换行。超过 512 个 UTF-16 码元的部分被截掉。插件可以在运行期改写它（例如显示“已连接”）。",
+      "$ref": "#/definitions/text"
+    },
+    "item": {
+      "type": "object",
+      "required": [ "type" ],
+      "properties": {
+        "type": {
+          "description": "条目类型。section：分节标题；note：说明文字；toggle：开关；select：下拉；slider：滑块；integer：整数输入；number：数字输入；text：文本输入；button：按钮。",
+          "type": "string",
+          "enum": [ "section", "note", "toggle", "select", "slider", "integer", "number", "text", "button" ]
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "section" } }, "required": [ "type" ] },
+          "then": {
+            "description": "分节标题，没有 ID 与取值。",
+            "required": [ "title" ],
+            "properties": { "title": { "$ref": "#/definitions/title" } }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "note" } }, "required": [ "type" ] },
+          "then": {
+            "description": "一段说明文字，没有 ID 与取值。",
+            "required": [ "text" ],
+            "properties": {
+              "text": {
+                "description": "说明文字，可以换行。超过 512 个 UTF-16 码元的部分被截掉。",
+                "$ref": "#/definitions/requiredText"
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "toggle" } }, "required": [ "type" ] },
+          "then": {
+            "description": "开关，取值为布尔（GetBool / SetBool）。",
+            "required": [ "id", "title" ],
+            "properties": {
+              "id": { "$ref": "#/definitions/id" },
+              "title": { "$ref": "#/definitions/title" },
+              "description": { "$ref": "#/definitions/description" },
+              "default": { "description": "默认值，不写为 false。", "type": "boolean", "default": false }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "select" } }, "required": [ "type" ] },
+          "then": {
+            "description": "下拉，取值为所选选项的 value（GetString / SetString）。",
+            "required": [ "id", "title", "options" ],
+            "properties": {
+              "id": { "$ref": "#/definitions/id" },
+              "title": { "$ref": "#/definitions/title" },
+              "description": { "$ref": "#/definitions/description" },
+              "options": {
+                "description": "选项，1–64 个。",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "required": [ "value" ],
+                  "properties": {
+                    "value": {
+                      "description": "保存与读写用的值，不显示给用户。不能为空，不超过 128 字节，在同一个条目内不得重复。",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "label": {
+                      "description": "显示给用户的文字，不写则显示 value。超过 64 个 UTF-16 码元的部分被截掉。",
+                      "$ref": "#/definitions/text"
+                    }
+                  }
+                }
+              },
+              "default": { "description": "默认值，必须是某个选项的 value；不写为第一个选项。", "type": "string" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "enum": [ "slider", "number" ] } }, "required": [ "type" ] },
+          "then": {
+            "description": "滑块（slider）或数字输入（number），取值为双精度数（GetNumber / SetNumber）。滑块在松手时保存，数字输入在回车或失去焦点时保存。",
+            "required": [ "id", "title", "min", "max" ],
+            "properties": {
+              "id": { "$ref": "#/definitions/id" },
+              "title": { "$ref": "#/definitions/title" },
+              "description": { "$ref": "#/definitions/description" },
+              "min": { "description": "最小值。", "type": "number" },
+              "max": { "description": "最大值，不得小于 min；滑块要求大于 min。", "type": "number" },
+              "step": {
+                "description": "步长，必须为正。滑块的取值对齐到步长；数字输入的加减按钮每次走一个步长，手动输入的值不强行对齐。",
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "default": { "description": "默认值，必须在 min 与 max 之间；不写为 min。", "type": "number" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "integer" } }, "required": [ "type" ] },
+          "then": {
+            "description": "整数输入，取值为 64 位整数（GetInt / SetInt）。回车或失去焦点时保存。",
+            "required": [ "id", "title" ],
+            "properties": {
+              "id": { "$ref": "#/definitions/id" },
+              "title": { "$ref": "#/definitions/title" },
+              "description": { "$ref": "#/definitions/description" },
+              "min": { "description": "最小值，不写表示不限。", "type": "integer" },
+              "max": { "description": "最大值，不得小于 min；不写表示不限。", "type": "integer" },
+              "default": { "description": "默认值，必须在 min 与 max 之间；不写为 0（0 不在范围内时取离它最近的一端）。", "type": "integer" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "text" } }, "required": [ "type" ] },
+          "then": {
+            "description": "文本输入，取值为字符串（GetString / SetString）。回车或失去焦点时保存。",
+            "required": [ "id", "title" ],
+            "properties": {
+              "id": { "$ref": "#/definitions/id" },
+              "title": { "$ref": "#/definitions/title" },
+              "description": { "$ref": "#/definitions/description" },
+              "maxLength": {
+                "description": "长度上限，按 UTF-16 码元计。默认 256，最大 1024。",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1024,
+                "default": 256
+              },
+              "default": { "description": "默认值，长度不得超过 maxLength；不写为空串。", "type": "string" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "button" } }, "required": [ "type" ] },
+          "then": {
+            "description": "按钮，没有取值。被点时插件收到 OnButton 事件。",
+            "required": [ "id", "title" ],
+            "properties": {
+              "id": { "$ref": "#/definitions/id" },
+              "title": { "$ref": "#/definitions/title" },
+              "description": { "$ref": "#/definitions/description" },
+              "label": {
+                "description": "按钮上的文字，不写则用标题。超过 64 个 UTF-16 码元的部分被截掉。",
+                "$ref": "#/definitions/text"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

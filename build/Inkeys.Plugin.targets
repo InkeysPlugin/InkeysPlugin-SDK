@@ -9,8 +9,15 @@
     2. 生成之后把产物摆成标准插件目录：
          <布局目录>\plugin.json
          <布局目录>\icon.png            （工程目录下有才复制）
+         <布局目录>\<相对路径>          （工程里标了 InkeysPluginContent 的文件，如主栏组件的图标）
          <布局目录>\bin\<架构>\*.dll    （连同 pdb）
          <布局目录>\Data\
+
+  随插件携带的资源文件：在工程里把它列为 None 项并加上元数据 InkeysPluginContent=true，例如
+      <None Include="icons\call.svg">
+        <InkeysPluginContent>true</InkeysPluginContent>
+      </None>
+  生成之后它会出现在 <布局目录>\icons\call.svg。路径必须在工程目录之内。
 -->
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
 
@@ -52,11 +59,18 @@
       <_InkeysPluginRootFile Include="$(InkeysPluginIconFile)" Condition="Exists('$(InkeysPluginIconFile)')" />
       <_InkeysPluginBinFile Include="$(TargetPath)" />
       <_InkeysPluginBinFile Include="$(TargetDir)$(TargetName).pdb" Condition="Exists('$(TargetDir)$(TargetName).pdb')" />
+      <_InkeysPluginContentFile Include="@(None)" Condition="'%(None.InkeysPluginContent)'=='true'" />
     </ItemGroup>
+    <!-- 资源文件按工程里写的相对路径摆放；绝对路径或带 .. 的路径会落到插件目录之外，直接报错。 -->
+    <Error Condition="$([System.IO.Path]::IsPathRooted('%(_InkeysPluginContentFile.Identity)')) or $([System.String]::Copy('%(_InkeysPluginContentFile.Identity)').Contains('..'))"
+           Text="Inkeys 插件：资源文件“%(_InkeysPluginContentFile.Identity)”不在工程目录之内。标了 InkeysPluginContent 的文件必须用工程目录内的相对路径。" />
 
     <MakeDir Directories="$(InkeysPluginLayoutDir)\Data" />
     <Copy SourceFiles="@(_InkeysPluginRootFile)"
           DestinationFolder="$(InkeysPluginLayoutDir)"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_InkeysPluginContentFile)"
+          DestinationFiles="@(_InkeysPluginContentFile->'$(InkeysPluginLayoutDir)\%(RelativeDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
     <!-- Inkeys 正在运行并已加载本插件时 DLL 被系统锁住，这一步会失败：先退出 Inkeys 再生成。 -->
     <Copy SourceFiles="@(_InkeysPluginBinFile)"

@@ -16,10 +16,13 @@
   "name": "点名器",
   "description": "在主栏上放一个点名按钮。",
   "version": "1.2.0",
-  "author": "某某",
+  "authors": [
+    { "name": "某某", "email": "someone@example.com" }
+  ],
   "url": "https://example.com/rollcall",
   "icon": "icon.png",
-  "sdk": "0.1.0",
+  "settings": "settings.json",
+  "sdk": "0.2.0",
   "minHostVersion": "3.1.0",
   "entry": {
     "type": "native",
@@ -49,9 +52,10 @@
 | `name` | 字符串 | 是 | 显示名称（默认语言）。 |
 | `description` | 字符串 | 否 | 简介（默认语言）。 |
 | `version` | 字符串 | 是 | 插件自身的版本，`x.y.z`。 |
-| `author` | 字符串 | 否 | 作者名。 |
+| `authors` | 数组 | 否 | 作者，1–8 项，见下文“作者”。 |
 | `url` | 字符串 | 否 | 插件主页或源码仓库地址。 |
 | `icon` | 字符串 | 否 | 图标文件，相对插件目录的路径。 |
+| `settings` | 字符串 | 否 | 设置项声明文件，相对插件目录的路径，见下文“设置项”。 |
 | `sdk` | 字符串 | 是 | 构建所用的 SDK（接口）版本，`x.y.z`。兼容规则见 [versioning.md](versioning.md)。 |
 | `minHostVersion` | 字符串 | 否 | 要求的最低 Inkeys 版本，`x.y.z`。不写表示不限。 |
 | `entry` | 对象 | 是 | 入口，见下文“入口”。 |
@@ -65,9 +69,46 @@
 - 点分、至少两段，例如 `example.rollcall`。
 - 每段只含字母、数字、`-`、`_`。
 - 不得以 `Inkeys.` 开头（不区分大小写）；这个前缀留给宿主自己。
+- 第一段不得是 `Component`（不区分大小写）：宿主内置主栏组件的 ID 以 `Component.` 开头，插件组件的完整 ID 是“插件 ID.本地 ID”，两者不能相撞。
 - **插件目录名必须等于插件 ID。** 目录名不是合法 ID 的目录在扫描时被跳过。
 - 建议用“作者或组织名.插件名”的形式，避免与别人的插件重名。
 - 工程文件里的 `InkeysPluginId` 必须与它完全一致（区分大小写）；生成时会检查。
+
+### 作者 `authors`
+
+数组，1–8 项。每一项：
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `name` | 是 | 作者名，不能为空。 |
+| `email` | 否 | 邮箱，不超过 254 个字符。 |
+
+- 插件详情页显示各位作者的名字，多位作者之间用顿号隔开。
+- 邮箱不在任何界面显示，用于把作者与其 GitHub 等账号对应起来；不想公开就不写。
+- 写了 `authors` 就至少要有一项；不写这个字段也可以。早期草稿里的 `author`（单个字符串）已不再使用，宿主把它当作不认识的字段忽略。
+
+### 设置项 `settings`
+
+指向插件目录里的一份声明文件（通常就叫 `settings.json`），列出插件的设置项。宿主按它在插件详情页画出界面，并把取值保存到插件数据目录的 `Data\settings.json`；插件通过 `inkeys.settings` 服务读写取值、接收改动通知。
+
+- 路径相对插件目录，规则与 `entry` 里的路径相同：不得是绝对路径，不得含 `..` 段，不得跳出插件目录。
+- 声明文件是 UTF-8 JSON，不超过 256 KiB，结构见 `schema\settings.schema.json`（在声明文件顶部加一行 `$schema` 即可获得补全与校验）。最小的例子：
+
+  ```json
+  {
+    "version": 1,
+    "items": [
+      { "type": "section", "title": "基本" },
+      { "id": "enabled", "type": "toggle", "title": { "zh-CN": "启用", "en-US": "Enable" }, "default": true }
+    ]
+  }
+  ```
+
+- 条目类型共九种：`section`（分节标题）、`note`（说明文字）、`toggle`（开关）、`select`（下拉）、`slider`（滑块）、`integer`（整数输入）、`number`（数字输入）、`text`（文本输入）、`button`（按钮）。
+- 文字（标题、说明、选项文字、按钮文字）可以写成字符串，也可以写成“语言标记 → 字符串”的对象来提供多种语言。
+- 声明文件读不出或有任何一处不合法时，整份声明作废：插件照常加载，详情页显示一条说明，`inkeys.settings` 的读写都返回“找不到”。
+- 插件没有加载时，用户同样可以在详情页查看和修改设置项；插件下次加载时读到新值。
+- 用 SDK 的共享生成配置时，在工程里把声明文件列为 `None` 项并加上 `InkeysPluginContent=true`，生成后它会被复制进插件目录（见 `samples\cpp\Hello\Hello.vcxproj`）。
 
 ### 版本号
 

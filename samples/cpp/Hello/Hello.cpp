@@ -1,11 +1,25 @@
 ﻿// Inkeys 插件示例：Hello
 //
 // 这个示例覆盖骨架阶段的全部回调与宿主服务：启动、就绪、退出三个回调，
-// 日志、路径、宿主信息、任务投递与定时器。它同时是 Inkeys 插件骨架验收用的被测对象，
-// 所以带有几个“故障开关”——在本插件的数据目录（插件目录下的 Data\）里放一个指定名字的
-// 空文件，就会触发对应的故障。正常使用时不要放这些文件。
+// 日志、路径、宿主信息、任务投递与定时器；主栏组件：注册两个按钮（一个 SVG 图标、
+// 一个 PNG 图标），响应点击，改按钮的选中、禁用状态与栏内文字；以及声明式设置项：
+// 九种条目各一例，读写取值，响应改动与按钮，改某一项的可用状态与说明文字。
+// 它同时是 Inkeys 插件框架验收用的被测对象，所以带有几个“开关文件”——在本插件的数据目录
+// （插件目录下的 Data\）里放一个指定名字的空文件，就会触发对应的行为。正常使用时不要放这些文件。
 //
-// 故障开关文件（放在 Data\ 下，内容随意）：
+// 主栏组件：
+//   counter   SVG 图标（随主题着色）。每点一次切换选中状态，并把栏内文字改成点击次数。
+//   pause     PNG 图标（按原样绘制，保留透明通道）。被点后把自己禁用 5 秒，再恢复。
+//
+// 设置项（声明在 settings.json，界面由宿主在本插件的详情页里绘制，取值由宿主保存）：
+//   greeting-enabled   开关。关闭后把 greeting 一项设为不可编辑。
+//   greeting / mode / speed / count / ratio
+//                      文本、下拉、滑块、整数、数字各一例。每次改动写一条带当前值的日志。
+//   test               按钮。被点后把 last-test 写成当前时间，并改写自己的说明文字。
+//
+// 开关文件（放在 Data\ 下，内容随意）：
+//   click-sleep.flag           点击回调里睡 5 秒。点击回调在插件自己的工作线程上执行，
+//                              所以这期间主栏仍可正常操作。
 //   fault-startup-throw.flag   启动回调里抛出 C++ 异常。SDK 的封装会接住并返回失败，
 //                              宿主把插件标为出错。
 //   fault-crash.flag           定时器回调里向空指针写入，制造访问冲突。宿主接住后
@@ -19,6 +33,7 @@
 #include <inkeys/plugin/plugin.hpp>
 
 #include <intrin.h>
+#include <cwchar>
 #include <stdexcept>
 #include <string>
 
@@ -26,11 +41,43 @@ namespace
 {
 	constexpr uint32_t kTimerIntervalMs = 2000;
 	constexpr int kTimerFireLimit = 5;
+	constexpr uint32_t kPauseMs = 5000;      // pause 按钮被点后禁用多久
+	constexpr uint32_t kClickSleepMs = 5000; // click-sleep.flag 存在时点击回调睡多久
 
 	bool FileExists(const std::wstring& path) noexcept
 	{
 		const DWORD attributes = GetFileAttributesW(path.c_str());
 		return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+	}
+
+	std::wstring Hex(HRESULT value)
+	{
+		wchar_t text[16]{};
+		swprintf_s(text, L"0x%08lX", static_cast<unsigned long>(value));
+		return text;
+	}
+
+	const wchar_t* EnvironmentName(const inkeys::plugin::BarClick& click) noexcept
+	{
+		return click.InWhiteboard() ? L"白板主栏" : L"桌面主栏";
+	}
+
+	// 数值转成文字，最多保留 4 位小数。
+	std::wstring NumberText(double value)
+	{
+		wchar_t text[32]{};
+		swprintf_s(text, L"%.4g", value);
+		return text;
+	}
+
+	// 当前本地时间，形如 2026-12-13 08:30:00。
+	std::wstring NowText()
+	{
+		SYSTEMTIME now{};
+		GetLocalTime(&now);
+		wchar_t text[32]{};
+		swprintf_s(text, L"%04u-%02u-%02u %02u:%02u:%02u", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
+		return text;
 	}
 }
 
@@ -54,6 +101,52 @@ class HelloPlugin final : public inkeys::plugin::PluginBase
 			Log().Warn(L"发现 fault-startup-throw.flag：在启动回调里抛出异常");
 			throw std::runtime_error("fault-startup-throw");
 		}
+
+		RegisterBarComponents();
+
+		// 设置项：启动回调里就可以读。各项的当前值写进日志（用户没改过时是声明里的默认值）。
+		for (const wchar_t* itemId : { L"greeting-enabled", L"greeting", L"mode", L"speed", L"count", L"ratio", L"last-test" })
+			Log().Info(std::wstring(L"设置项 ") + itemId + L" = " + SettingText(itemId));
+		// “是否可用”只在本次运行里有效，不保存，所以每次启动都按开关的当前值设一遍。
+		SetSettingEnabled(L"greeting", GetSettingBool(L"greeting-enabled", true));
+	}
+
+	// 用户在设置页改了某一项。事件是排队送达的，需要当前值时重新读取。
+	// 插件自己调用 SetSetting* 不会触发这个回调。
+	void OnSettingChanged(const std::wstring& itemId) override
+	{
+		Log().Info(L"设置项已改动：" + itemId + L" = " + SettingText(itemId));
+		// 一个开关控制另一项在设置页上是否可编辑。
+		if (itemId == L"greeting-enabled")
+			SetSettingEnabled(L"greeting", GetSettingBool(L"greeting-enabled", true));
+	}
+
+	// 用户点了设置页上的按钮项。
+	void OnSettingButton(const std::wstring& itemId) override
+	{
+		if (itemId != L"test")
+			return;
+		const std::wstring now = NowText();
+		// 写另一项的值：宿主负责保存，设置页随即显示新值。
+		if (!SetSettingString(L"last-test", now))
+			Log().Warn(L"写入设置项 last-test 失败");
+		// 改自己的说明文字（本次运行有效）。说明文字由插件给出，这里按界面语言选一种。
+		const bool chinese = Language().rfind(L"zh", 0) == 0;
+		SetSettingDescription(L"test", (chinese ? L"上次点击：" : L"Last clicked: ") + now);
+		Log().Info(L"设置项按钮 test 被点击，已把 last-test 写成 " + now);
+	}
+
+	// 把某一项的当前值转成文字。取值方法要与条目类型对应：
+	// toggle → Bool；integer → Int；slider、number → Number；select、text → String。
+	std::wstring SettingText(const std::wstring& itemId) const
+	{
+		if (itemId == L"greeting-enabled")
+			return GetSettingBool(itemId, true) ? L"true" : L"false";
+		if (itemId == L"count")
+			return std::to_wstring(GetSettingInt(itemId, 0));
+		if (itemId == L"speed" || itemId == L"ratio")
+			return NumberText(GetSettingNumber(itemId, 0.0));
+		return GetSettingString(itemId, L"");
 	}
 
 	void OnReady() override
@@ -79,6 +172,64 @@ class HelloPlugin final : public inkeys::plugin::PluginBase
 			Log().Warn(L"发现 fault-shutdown-hang.flag：在退出回调里睡 60 秒");
 			Sleep(60000);
 		}
+	}
+
+	// 注册主栏组件。注册之后按钮出现在设置的组件库里，由用户决定是否加入主栏。
+	// 图标路径相对插件目录；图标文件随插件一起分发（见工程文件里的 InkeysPluginContent）。
+	void RegisterBarComponents()
+	{
+		HRESULT error = S_OK;
+
+		// SVG 图标：图里的主题占位色由宿主替换，随深浅色与选中状态变色。
+		counter_ = RegisterBarComponent(L"counter", L"Hello 计数", L"Hello",
+			L"每点一次切换选中状态，并在按钮下方显示点击次数。", L"icons/counter.svg",
+			[this](const inkeys::plugin::BarClick& click) { OnCounterClick(click); }, &error);
+		if (!counter_)
+			Log().Warn(L"注册主栏组件 counter 失败，HRESULT = " + Hex(error));
+
+		// PNG 图标：按原样绘制，透明区域透出主栏底色。
+		pause_ = RegisterBarComponent(L"pause", L"Hello 暂停", L"暂停",
+			L"被点击后禁用 5 秒，再自动恢复。", L"icons/pause.png",
+			[this](const inkeys::plugin::BarClick& click) { OnPauseClick(click); }, &error);
+		if (!pause_)
+			Log().Warn(L"注册主栏组件 pause 失败，HRESULT = " + Hex(error));
+	}
+
+	// 点击回调在本插件的工作线程上执行，与其他回调不会并发，也不会卡住主栏。
+	void OnCounterClick(const inkeys::plugin::BarClick& click)
+	{
+		++clickCount_;
+		Log().Info(std::wstring(L"counter 被点击（") + EnvironmentName(click) + L"），第 " +
+			std::to_wstring(clickCount_) + L" 次");
+		SleepIfAsked();
+
+		selected_ = !selected_;
+		counter_.SetSelected(selected_);
+		counter_.SetLabel(std::to_wstring(clickCount_));
+	}
+
+	void OnPauseClick(const inkeys::plugin::BarClick& click)
+	{
+		Log().Info(std::wstring(L"pause 被点击（") + EnvironmentName(click) + L"）：禁用 5 秒");
+		SleepIfAsked();
+
+		// 禁用期间按钮灰显，不会再收到点击。用一次性定时器恢复。
+		pause_.SetEnabled(false);
+		const uint64_t timerId = SetTimer(kPauseMs, false, [this]
+		{
+			pause_.SetEnabled(true);
+			Log().Info(L"pause 已恢复可用");
+		});
+		if (timerId == 0)
+			pause_.SetEnabled(true); // 定时器没建成就不禁用了，免得再也恢复不了
+	}
+
+	void SleepIfAsked()
+	{
+		if (!HasFlag(L"click-sleep.flag"))
+			return;
+		Log().Warn(L"发现 click-sleep.flag：在点击回调里睡 5 秒，这期间主栏应当照常可用");
+		Sleep(kClickSleepMs);
 	}
 
 	void OnTimer()
@@ -117,6 +268,11 @@ class HelloPlugin final : public inkeys::plugin::PluginBase
 	std::wstring dataDirectory_;
 	uint64_t timerId_ = 0;
 	int timerFireCount_ = 0;
+
+	inkeys::plugin::BarComponent counter_;
+	inkeys::plugin::BarComponent pause_;
+	int clickCount_ = 0;
+	bool selected_ = false;
 };
 
 INKEYS_PLUGIN_ENTRY(HelloPlugin)

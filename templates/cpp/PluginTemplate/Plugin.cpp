@@ -1,7 +1,7 @@
 ﻿// Inkeys 插件空白模板
 //
 // 复制整个 PluginTemplate 目录后，按下面几处【改这里】修改即可开始：
-//   1. plugin.json：id、name、description、version、author，以及 entry 里的 DLL 文件名。
+//   1. plugin.json：id、name、description、version、authors，以及 entry 里的 DLL 文件名。
 //   2. PluginTemplate.vcxproj：InkeysPluginId（与 plugin.json 的 id 完全一致）；
 //      若把模板复制到了 SDK 仓库之外，还要改 InkeysPluginSdkPath。
 //   3. 本文件：插件类的名字与内容。

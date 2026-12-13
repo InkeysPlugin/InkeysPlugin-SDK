@@ -34,7 +34,7 @@ AGENTS.md                          给 AI 编程助手看的规则
 
 1. **复制模板**：把 `templates\cpp\PluginTemplate` 整个目录复制到你想放的位置。
 2. **改两处标识**：
-   - `plugin.json`：`id`、`name`、`description`、`version`、`author`。
+   - `plugin.json`：`id`、`name`、`description`、`version`、`authors`。
    - `PluginTemplate.vcxproj`：`InkeysPluginId`，必须与 `plugin.json` 的 `id` 完全一致（区分大小写）。
    - 如果复制到了 SDK 仓库之外：把 `.vcxproj` 里的 `InkeysPluginSdkPath` 改成 SDK 根目录的路径（带结尾反斜杠），并把 `plugin.json` 顶部 `$schema` 的路径改成指向 SDK 的 `schema\plugin.schema.json`。
 3. **生成**：打开 `.sln`，选好配置与平台，生成。
