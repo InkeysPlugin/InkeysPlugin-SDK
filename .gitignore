@@ -1,0 +1,13 @@
+# 生成输出：布局目录、生成产物、中间文件都在各解决方案目录的 out\ 下
+out/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+ipch/
+
+# 工程旁的用户属性文件（本机的 Inkeys.exe 路径等）
+Inkeys.Plugin.user.props

@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Inkeys 插件 SDK：共享的 MSBuild 目标。
+
+  用法：在插件工程（.vcxproj）里，于 Microsoft.Cpp.targets 之后导入本文件。
+
+  本文件做的事：
+    1. 生成之前检查 InkeysPluginId 与 plugin.json。
+    2. 生成之后把产物摆成标准插件目录：
+         <布局目录>\plugin.json
+         <布局目录>\icon.png            （工程目录下有才复制）
+         <布局目录>\bin\<架构>\*.dll    （连同 pdb）
+         <布局目录>\Data\
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+
+  <PropertyGroup>
+    <InkeysPluginManifestFile Condition="'$(InkeysPluginManifestFile)'==''">$(MSBuildProjectDirectory)\plugin.json</InkeysPluginManifestFile>
+    <InkeysPluginIconFile Condition="'$(InkeysPluginIconFile)'==''">$(MSBuildProjectDirectory)\icon.png</InkeysPluginIconFile>
+    <!-- 插件 ID 规则：点分、至少两段、每段只含字母数字与 - _，不得以 Inkeys. 开头（不区分大小写）。 -->
+    <InkeysPluginIdPattern>^(?![Ii][Nn][Kk][Ee][Yy][Ss]\.)[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$</InkeysPluginIdPattern>
+  </PropertyGroup>
+
+  <!-- 生成之前的检查 -->
+  <Target Name="InkeysPluginValidate" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(InkeysPluginId)'==''"
+           Text="Inkeys 插件：工程没有定义 InkeysPluginId。请在 .vcxproj 的 Globals 属性组里加上 &lt;InkeysPluginId&gt;你的插件ID&lt;/InkeysPluginId&gt;，并与 plugin.json 里的 id 保持一致。" />
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(InkeysPluginId)', '$(InkeysPluginIdPattern)'))"
+           Text="Inkeys 插件：InkeysPluginId“$(InkeysPluginId)”不是合法的插件 ID。规则：点分、至少两段、每段只含字母数字和 - _，不得以 Inkeys. 开头。" />
+    <Error Condition="'$(InkeysPluginArchDir)'==''"
+           Text="Inkeys 插件：不支持的平台“$(Platform)”。可用的平台是 Win32、x64、ARM64。" />
+    <Error Condition="!Exists('$(InkeysPluginManifestFile)')"
+           Text="Inkeys 插件：找不到清单文件 $(InkeysPluginManifestFile)。每个插件工程的目录下都要有一份 plugin.json。" />
+
+    <!--
+      核对 plugin.json 里的 id 与 InkeysPluginId 一致。这里不解析 JSON，只找一处
+      "id": "<InkeysPluginId>"；宿主加载时还会完整校验一遍清单。
+    -->
+    <PropertyGroup>
+      <_InkeysPluginManifestText>$([System.IO.File]::ReadAllText('$(InkeysPluginManifestFile)'))</_InkeysPluginManifestText>
+      <_InkeysPluginIdInManifest>"id"\s*:\s*"$([System.Text.RegularExpressions.Regex]::Escape('$(InkeysPluginId)'))"</_InkeysPluginIdInManifest>
+      <_InkeysPluginIdMatches>$([System.Text.RegularExpressions.Regex]::IsMatch($(_InkeysPluginManifestText), $(_InkeysPluginIdInManifest)))</_InkeysPluginIdMatches>
+    </PropertyGroup>
+    <Error Condition="'$(_InkeysPluginIdMatches)'!='True'"
+           Text="Inkeys 插件：plugin.json 里的 id 与工程的 InkeysPluginId“$(InkeysPluginId)”不一致。两处必须完全相同（区分大小写），因为插件目录名必须等于插件 ID。" />
+  </Target>
+
+  <!-- 生成之后摆成标准插件目录 -->
+  <Target Name="InkeysPluginLayout" AfterTargets="Build" Condition="'$(InkeysPluginSkipLayout)'!='true'">
+    <ItemGroup>
+      <_InkeysPluginRootFile Include="$(InkeysPluginManifestFile)" />
+      <_InkeysPluginRootFile Include="$(InkeysPluginIconFile)" Condition="Exists('$(InkeysPluginIconFile)')" />
+      <_InkeysPluginBinFile Include="$(TargetPath)" />
+      <_InkeysPluginBinFile Include="$(TargetDir)$(TargetName).pdb" Condition="Exists('$(TargetDir)$(TargetName).pdb')" />
+    </ItemGroup>
+
+    <MakeDir Directories="$(InkeysPluginLayoutDir)\Data" />
+    <Copy SourceFiles="@(_InkeysPluginRootFile)"
+          DestinationFolder="$(InkeysPluginLayoutDir)"
+          SkipUnchangedFiles="true" />
+    <!-- Inkeys 正在运行并已加载本插件时 DLL 被系统锁住，这一步会失败：先退出 Inkeys 再生成。 -->
+    <Copy SourceFiles="@(_InkeysPluginBinFile)"
+          DestinationFolder="$(InkeysPluginLayoutDir)\bin\$(InkeysPluginArchDir)"
+          SkipUnchangedFiles="true" />
+
+    <Message Importance="high" Text="Inkeys 插件目录：$(InkeysPluginLayoutDir)" />
+    <Message Importance="high"
+             Condition="'$(BuildingInsideVisualStudio)'=='true' and '$(InkeysDebugExe)'==''"
+             Text="Inkeys 插件：还没有配置调试用的 Inkeys.exe。请设置环境变量 INKEYS_DEBUG_EXE，或在工程旁新建 Inkeys.Plugin.user.props 设置 InkeysDebugExe，之后才能按 F5 调试。" />
+  </Target>
+
+</Project>

@@ -1,0 +1,17 @@
+# 文本文件在工作区一律使用 CRLF
+* text=auto eol=crlf
+
+*.h       text eol=crlf
+*.hpp     text eol=crlf
+*.cpp     text eol=crlf
+*.json    text eol=crlf
+*.md      text eol=crlf
+*.props   text eol=crlf
+*.targets text eol=crlf
+*.vcxproj text eol=crlf
+*.sln     text eol=crlf
+
+*.png binary
+*.ico binary
+*.dll binary
+*.exe binary

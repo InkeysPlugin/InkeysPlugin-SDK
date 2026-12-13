@@ -1,0 +1,164 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Inkeys 插件清单",
+  "description": "Inkeys 插件清单 plugin.json 的结构。宿主只读这份清单就能决定是否展示、是否兼容、是否加载插件。未列出的字段会被宿主忽略。",
+  "type": "object",
+  "required": [ "manifestVersion", "id", "name", "version", "sdk", "entry" ],
+  "properties": {
+    "$schema": {
+      "description": "本清单所用 JSON Schema 的位置，供编辑器补全与校验；宿主忽略此字段。",
+      "type": "string"
+    },
+    "manifestVersion": {
+      "description": "清单格式的版本。当前只有 1；宿主遇到比自己认识的更高的版本时不加载该插件。",
+      "type": "integer",
+      "enum": [ 1 ]
+    },
+    "id": {
+      "description": "插件 ID，全局唯一。点分、至少两段，每段只含字母、数字、- 和 _；不得以 Inkeys. 开头（不区分大小写）。插件目录名必须等于这个 ID。",
+      "type": "string",
+      "pattern": "^(?![Ii][Nn][Kk][Ee][Yy][Ss]\\.)[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)+$",
+      "examples": [ "example.rollcall" ]
+    },
+    "name": {
+      "description": "插件的显示名称（默认语言）。其他语言的名称写在 locales 里。",
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "description": "插件的简介（默认语言）。",
+      "type": "string"
+    },
+    "version": {
+      "description": "插件自身的版本号，格式 x.y.z。",
+      "$ref": "#/definitions/version"
+    },
+    "author": {
+      "description": "作者名。",
+      "type": "string"
+    },
+    "url": {
+      "description": "插件主页或源码仓库的地址。",
+      "type": "string"
+    },
+    "icon": {
+      "description": "图标文件，相对插件目录的路径，例如 icon.png。",
+      "$ref": "#/definitions/relativePath"
+    },
+    "sdk": {
+      "description": "插件构建时所用的 SDK（接口）版本，格式 x.y.z。宿主据此判断接口是否兼容：主版本必须相等，次版本不得高于宿主；主版本为 0 期间次版本也必须完全相等；修订号不参与判断。",
+      "$ref": "#/definitions/version"
+    },
+    "minHostVersion": {
+      "description": "插件要求的最低 Inkeys 版本，格式 x.y.z，与宿主版本号的数字部分比较。不写表示不限。",
+      "$ref": "#/definitions/version"
+    },
+    "entry": {
+      "description": "插件的入口。",
+      "type": "object",
+      "required": [ "type" ],
+      "properties": {
+        "type": {
+          "description": "入口类型。native：原生 DLL；dotnet：托管程序集（保留，当前版本的宿主显示“此版本不支持”）；none：没有代码、只有声明式内容（保留）。",
+          "type": "string",
+          "enum": [ "native", "dotnet", "none" ]
+        },
+        "win32": {
+          "description": "32 位 x86 的 DLL，相对插件目录的路径，例如 bin/x86/MyPlugin.dll。",
+          "$ref": "#/definitions/relativePath"
+        },
+        "x64": {
+          "description": "x64 的 DLL，相对插件目录的路径，例如 bin/x64/MyPlugin.dll。",
+          "$ref": "#/definitions/relativePath"
+        },
+        "arm64": {
+          "description": "ARM64 的 DLL，相对插件目录的路径，例如 bin/arm64/MyPlugin.dll。",
+          "$ref": "#/definitions/relativePath"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "type": { "const": "native" } },
+            "required": [ "type" ]
+          },
+          "then": {
+            "anyOf": [
+              { "required": [ "win32" ] },
+              { "required": [ "x64" ] },
+              { "required": [ "arm64" ] }
+            ]
+          }
+        }
+      ]
+    },
+    "dependencies": {
+      "description": "依赖的其他插件。必选依赖缺失、未启用或版本过低时，本插件不加载；宿主按依赖顺序加载，被依赖者在前。",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [ "id" ],
+        "properties": {
+          "id": {
+            "description": "被依赖插件的 ID。",
+            "type": "string",
+            "pattern": "^(?![Ii][Nn][Kk][Ee][Yy][Ss]\\.)[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)+$"
+          },
+          "version": {
+            "description": "对被依赖插件的最低版本要求，写作 >=x.y.z 或 x.y.z。不写表示任意版本。",
+            "type": "string",
+            "pattern": "^(>=)?\\s*[0-9]+\\.[0-9]+\\.[0-9]+$",
+            "examples": [ ">=1.0.0" ]
+          },
+          "required": {
+            "description": "是否必选。必选依赖有问题时本插件不加载；可选依赖只影响加载顺序。默认 true。",
+            "type": "boolean",
+            "default": true
+          }
+        }
+      }
+    },
+    "capabilities": {
+      "description": "插件申请的能力名称。当前版本的宿主只在详情页列出，不解释内容。以 inkeys. 开头的名称由宿主定义，插件自定义的名称以插件 ID 开头。",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "contributes": {
+      "description": "声明式贡献（主栏组件、设置项等）。保留字段，当前版本的宿主只要求它是一个对象。",
+      "type": "object"
+    },
+    "locales": {
+      "description": "按语言给出的名称与简介。键是语言标记（如 en-US、zh-TW）；界面语言没有对应项时回落到顶层的 name 与 description。",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "该语言下的显示名称。",
+            "type": "string"
+          },
+          "description": {
+            "description": "该语言下的简介。",
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "examples": [ "1.0.0" ]
+    },
+    "relativePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?![\\\\/])(?![A-Za-z]:)(?!.*(^|[\\\\/])\\.\\.([\\\\/]|$))[^<>:\"|?*]+$"
+    }
+  }
+}

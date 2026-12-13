@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Inkeys 插件 SDK：共享的 MSBuild 属性。
+
+  用法：在插件工程（.vcxproj）里，于 Microsoft.Cpp.props 之后导入本文件，
+  并在导入之前定义 InkeysPluginId（必须与 plugin.json 里的 id 完全一致）。
+  工程末尾还要在 Microsoft.Cpp.targets 之后导入同目录的 Inkeys.Plugin.targets。
+
+  本文件做的事：
+    1. 把 SDK 的 include 目录加进包含路径，统一 C++20 与 /utf-8。
+    2. 约定生成输出目录、中间目录，以及“标准插件目录”（布局目录）的位置。
+    3. 设好 Visual Studio 的一键调试预设：启动 Inkeys 并从布局目录加载本插件。
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+
+  <PropertyGroup>
+    <!-- SDK 根目录（带结尾反斜杠），由本文件的位置推出。 -->
+    <InkeysPluginSdkDir>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)..'))</InkeysPluginSdkDir>
+    <!-- 本 SDK 的版本，对应 plugin.json 里的 sdk 字段。 -->
+    <InkeysPluginSdkVersion>0.1.0</InkeysPluginSdkVersion>
+
+    <!-- 插件目录里的架构子目录名：bin\<架构>\ -->
+    <InkeysPluginArchDir Condition="'$(Platform)'=='Win32'">x86</InkeysPluginArchDir>
+    <InkeysPluginArchDir Condition="'$(Platform)'=='x64'">x64</InkeysPluginArchDir>
+    <InkeysPluginArchDir Condition="'$(Platform)'=='ARM64'">arm64</InkeysPluginArchDir>
+
+    <!-- 输出根目录：解决方案目录下的 out\；不经解决方案、直接生成工程时退回工程目录。 -->
+    <InkeysPluginOutRoot Condition="'$(InkeysPluginOutRoot)'=='' and '$(SolutionDir)'!='' and '$(SolutionDir)'!='*Undefined*'">$(SolutionDir)out\</InkeysPluginOutRoot>
+    <InkeysPluginOutRoot Condition="'$(InkeysPluginOutRoot)'==''">$(MSBuildProjectDirectory)\out\</InkeysPluginOutRoot>
+
+    <!--
+      生成输出目录与中间目录。Microsoft.Cpp.props 已经给过默认值，这里统一改到 out\ 下；
+      工程想用别的位置，在导入本文件之后再覆盖即可。
+    -->
+    <OutDir>$(InkeysPluginOutRoot)build\$(ProjectName)\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(InkeysPluginOutRoot)obj\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
+
+    <!--
+      布局目录的内容（plugin.json、图标）不在 C++ 的增量跟踪范围内。关掉 Visual Studio 的
+      快速“已是最新”判断，保证只改了 plugin.json 后按 F5 也会重新摆放布局目录。
+    -->
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+  </PropertyGroup>
+
+  <!-- 工程旁的用户属性文件（不进版本库），可在其中设置 InkeysDebugExe、InkeysPluginLayoutDir。 -->
+  <Import Project="$(MSBuildProjectDirectory)\Inkeys.Plugin.user.props"
+          Condition="Exists('$(MSBuildProjectDirectory)\Inkeys.Plugin.user.props')" />
+
+  <PropertyGroup>
+    <!--
+      布局目录：生成之后摆好的标准插件目录（不带结尾反斜杠），目录名等于插件 ID。
+      三种架构共用同一个目录，都生成之后就是一个完整的多架构插件目录。
+    -->
+    <InkeysPluginLayoutDir Condition="'$(InkeysPluginLayoutDir)'==''">$(InkeysPluginOutRoot)$(Configuration)\$(InkeysPluginId)</InkeysPluginLayoutDir>
+
+    <!-- 调试用的 Inkeys.exe：用户属性文件里的 InkeysDebugExe 优先，其次是环境变量 INKEYS_DEBUG_EXE。 -->
+    <InkeysDebugExe Condition="'$(InkeysDebugExe)'==''">$(INKEYS_DEBUG_EXE)</InkeysDebugExe>
+    <!-- 去掉可能连带写进来的引号，免得下面取目录时出错。 -->
+    <InkeysDebugExe>$(InkeysDebugExe.Replace('&quot;', '').Trim())</InkeysDebugExe>
+  </PropertyGroup>
+
+  <!-- 一键调试预设：启动 Inkeys，并让它从布局目录加载本插件（开发加载）。 -->
+  <PropertyGroup>
+    <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+    <LocalDebuggerCommand>$(InkeysDebugExe)</LocalDebuggerCommand>
+    <!-- 路径不带结尾反斜杠，否则 \" 会把引号转义掉。 -->
+    <LocalDebuggerCommandArguments>--plugin-dev-dir "$(InkeysPluginLayoutDir)"</LocalDebuggerCommandArguments>
+    <LocalDebuggerWorkingDirectory Condition="'$(InkeysDebugExe)'!=''">$([System.IO.Path]::GetDirectoryName('$(InkeysDebugExe)'))</LocalDebuggerWorkingDirectory>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(InkeysPluginSdkDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+
+</Project>

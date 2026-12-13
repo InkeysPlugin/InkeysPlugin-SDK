@@ -1,0 +1,16 @@
+{
+  "$schema": "../../../schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "id": "example.template",
+  "name": "模板插件",
+  "description": "Inkeys 插件的空白模板。",
+  "version": "0.1.0",
+  "author": "你的名字",
+  "sdk": "0.1.0",
+  "entry": {
+    "type": "native",
+    "win32": "bin/x86/PluginTemplate.dll",
+    "x64": "bin/x64/PluginTemplate.dll",
+    "arm64": "bin/arm64/PluginTemplate.dll"
+  }
+}

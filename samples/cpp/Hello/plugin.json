@@ -1,0 +1,22 @@
+{
+  "$schema": "../../../schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "id": "example.hello",
+  "name": "Hello 示例插件",
+  "description": "Inkeys 插件 SDK 的示例：演示启动、就绪、退出回调，以及日志、路径、宿主信息、任务与定时器服务。",
+  "version": "0.1.0",
+  "author": "AlanCRL (Chen Runlin / Chen Yunlam) Studio",
+  "sdk": "0.1.0",
+  "entry": {
+    "type": "native",
+    "win32": "bin/x86/Hello.dll",
+    "x64": "bin/x64/Hello.dll",
+    "arm64": "bin/arm64/Hello.dll"
+  },
+  "locales": {
+    "en-US": {
+      "name": "Hello Sample Plugin",
+      "description": "Sample for the Inkeys plugin SDK: lifecycle callbacks plus the log, paths, host info, tasks and timer services."
+    }
+  }
+}
