@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Inkeys 插件示例：Hello（C#）。
+
+  生成之前先在 SDK 仓库的 dotnet\ 目录打包运行时库：
+      dotnet pack src\Inkeys.Plugin -c Release
+  本工程经 dotnet\nuget.config 的本机包源 artifacts\packages\ 引用它，生成之后的插件目录在 out\<配置>\example.hello.csharp\。
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Hello</AssemblyName>
+    <RootNamespace>Inkeys.Samples.Hello</RootNamespace>
+
+    <!-- 与 plugin.json 里的 id 完全一致。 -->
+    <InkeysPluginId>example.hello.csharp</InkeysPluginId>
+    <!-- 插件类的完整类名：SDK 据此生成入口。 -->
+    <InkeysPluginClass>Inkeys.Samples.Hello.HelloPlugin</InkeysPluginClass>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Inkeys.Plugin" Version="0.2.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 随插件携带的资源（主栏组件的图标）：按原来的相对路径复制进插件目录。settings.json 由 SDK 自动复制。 -->
+    <None Update="icons\counter.svg" InkeysPluginContent="true" />
+    <None Update="icons\pause.png" InkeysPluginContent="true" />
+  </ItemGroup>
+
+</Project>

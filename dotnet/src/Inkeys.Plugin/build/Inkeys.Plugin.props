@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Inkeys 插件 SDK（C#）：共享的 MSBuild 属性。随 NuGet 包 Inkeys.Plugin 的 build\ 目录分发，
+  引用了这个包的工程会自动导入本文件（早于工程本身），工程里写的同名属性会覆盖这里的默认值。
+  与工程有关的设置（布局目录、调试用的 Inkeys.exe 等）在同目录的 Inkeys.Plugin.targets 里。
+-->
+<Project>
+
+  <PropertyGroup>
+    <!-- 本 SDK 的版本，对应 plugin.json 里的 sdk 字段。 -->
+    <InkeysPluginSdkVersion>0.2.0</InkeysPluginSdkVersion>
+
+    <!-- 插件程序集由 Inkeys 加载进自己的进程：按“组件”生成，依赖全部复制到输出目录，并生成 .deps.json。 -->
+    <EnableDynamicLoading Condition="'$(EnableDynamicLoading)'==''">true</EnableDynamicLoading>
+    <!-- 开发期的 runtimeconfig.dev.json 对插件没有用处（宿主不读插件自己的 runtimeconfig）。 -->
+    <GenerateRuntimeConfigDevFile Condition="'$(GenerateRuntimeConfigDevFile)'==''">false</GenerateRuntimeConfigDevFile>
+
+    <!--
+      布局目录的内容（plugin.json、图标）不在增量跟踪范围内。关掉 Visual Studio 的快速“已是最新”判断，
+      保证只改了 plugin.json 后按 F5 也会重新摆放布局目录。
+    -->
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+  </PropertyGroup>
+
+</Project>

@@ -16,8 +16,11 @@
 //     插件通过 IInkeysHost::QueryService 按“名称 + 版本”取服务，取不到就说明宿主没有这项能力。
 //  8. 插件 DLL 一旦加载就不会被卸载，直到进程结束。
 //  9. 交给宿主的回调对象（IInkeysCallback）：宿主在受理时 AddRef（发生在调用方线程上，受理失败会当场 Release），
-//     用完后在插件工作线程上 Release。插件因出错被宿主停用之后、以及退出回调返回之后，
-//     宿主不再调用插件的任何代码，包括尚未释放的回调对象的 Release——这些对象随进程结束而消失。
+//     用完后在插件工作线程上 Release。退出回调（或返回失败的阶段回调）返回之后，宿主停止受理新的工作，
+//     并在同一工作线程上释放此前交还给宿主待释放的对象（取消的定时器、注销的组件、被替换的接收对象）
+//     以及尚未执行的回调与定时器的回调对象（只 Release，不调用）；这是宿主最后一次调用插件的代码。
+//     插件因出错被宿主停用之后、退出回调超时被放弃之后，宿主不再调用插件的任何代码，
+//     包括尚未释放的对象的 Release——这些对象随进程结束而消失。
 // 10. 阶段回调（OnStage）返回失败的 HRESULT 表示插件无法继续工作：宿主把它标为出错，不再向它派发任何回调。
 //     遇到不认识的阶段编号必须返回 S_OK。
 // 11. 本头文件用 __declspec(uuid) 与 __uuidof，要求 MSVC 或兼容它的编译器（如 clang-cl）。
@@ -28,6 +31,7 @@
 //     调用它的 Remove / Revoke。插件停止后这些对象的方法返回失败，宿主会自动撤掉它们代表的东西。
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 #include <unknwn.h>
 
@@ -40,6 +44,8 @@
 #define INKEYS_PLUGIN_ABI_MINOR 2
 #define INKEYS_PLUGIN_ABI_PATCH 0
 
+// 版本结构的布局永久冻结，不再追加字段（不受第 3 条“按 size 扩展”的约定）：
+// 新旧宿主与插件都要能读懂对方的版本号，扩展它会让旧的一方读不到版本。需要更多握手信息时另加新的入口。
 struct InkeysPluginAbiVersion
 {
 	uint32_t size;     // 调用方填 sizeof(InkeysPluginAbiVersion)
@@ -48,6 +54,10 @@ struct InkeysPluginAbiVersion
 	uint16_t patch;
 	uint16_t reserved; // 置 0
 };
+static_assert(sizeof(InkeysPluginAbiVersion) == 12 && offsetof(InkeysPluginAbiVersion, size) == 0
+	&& offsetof(InkeysPluginAbiVersion, major) == 4 && offsetof(InkeysPluginAbiVersion, minor) == 6
+	&& offsetof(InkeysPluginAbiVersion, patch) == 8 && offsetof(InkeysPluginAbiVersion, reserved) == 10,
+	"InkeysPluginAbiVersion layout is frozen");
 
 // ---------------------------------------------------------------------------
 // 常量
@@ -101,14 +111,15 @@ struct InkeysPluginAbiVersion
 #define INKEYS_FEATURE_BAR_BUTTON_PREFIX L"bar.button:"      // 后接主栏组件的完整 ID
 
 // 插件自定义错误之外，宿主服务常用的失败码（都是标准 HRESULT）：
-//   E_INVALIDARG                                  参数不合法（空指针、越界、格式不对）
+//   E_INVALIDARG                                  参数不合法（空指针、越界、格式不对；图标路径不合规、扩展名不对、
+//                                                 过大或不是合法的 SVG / PNG 也返回它）
 //   HRESULT_FROM_WIN32(ERROR_NOT_FOUND)           找不到指定的条目或功能点
 //   HRESULT_FROM_WIN32(ERROR_DATATYPE_MISMATCH)   条目的类型与所调用的方法不符
 //   HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)      同名的东西已经存在
 //   HRESULT_FROM_WIN32(ERROR_INVALID_STATE)       插件已停止，句柄已失效；或在启动回调之前调用
 //   HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_QUOTA)    超过数量上限（例如每个插件的组件数）
 //   HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)      找不到指定的文件（例如图标）
-//   E_FAIL                                        文件读不了或内容不合要求（例如图标不是合法的 SVG 或 PNG）
+//   E_FAIL                                        文件存在但读不了
 
 // ---------------------------------------------------------------------------
 // 基础接口
@@ -310,7 +321,9 @@ IInkeysSettings : public IUnknown
 	virtual HRESULT STDMETHODCALLTYPE GetNumber(const wchar_t* itemId, double* value) = 0;
 	virtual HRESULT STDMETHODCALLTYPE GetString(const wchar_t* itemId, IInkeysString** value) = 0;
 
-	// 写值。超出声明的范围、不是声明里的选项、超过文本长度上限时返回 E_INVALIDARG。宿主负责保存。
+	// 写值。超出声明的范围、不是声明里的选项、超过文本长度上限时返回 E_INVALIDARG。宿主负责保存：
+	// 值一经接受就在内存里生效并返回 S_OK；写盘失败时宿主记一条警告，之后的任何一次 Set*（包括写入同样的值）
+	// 或用户在设置页的改动都会再试。
 	virtual HRESULT STDMETHODCALLTYPE SetBool(const wchar_t* itemId, BOOL value) = 0;
 	virtual HRESULT STDMETHODCALLTYPE SetInt(const wchar_t* itemId, int64_t value) = 0;
 	virtual HRESULT STDMETHODCALLTYPE SetNumber(const wchar_t* itemId, double value) = 0;

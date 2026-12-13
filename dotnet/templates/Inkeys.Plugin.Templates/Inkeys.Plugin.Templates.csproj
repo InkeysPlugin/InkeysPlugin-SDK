@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Inkeys 插件 SDK（C#）：dotnet new 模板包 Inkeys.Plugin.Templates。
+
+  本机打包与安装：
+      dotnet pack templates\Inkeys.Plugin.Templates -c Release      （输出到 dotnet\artifacts\packages\）
+      dotnet new install <SDK>\dotnet\artifacts\packages\Inkeys.Plugin.Templates.0.2.0.nupkg
+  新建插件工程：
+      dotnet new inkeys-plugin -n MyPlugin，并用模板参数 id 与 sdk 给出插件 ID 与 SDK 仓库的位置
+      （XML 注释里不能写两个连字符，命令行写法见 SDK 仓库的 README）
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <PackageType>Template</PackageType>
+    <PackageId>Inkeys.Plugin.Templates</PackageId>
+    <Version>0.2.0</Version>
+    <Authors>AlanCRL (Chen Runlin / Chen Yunlam) Studio</Authors>
+    <Description>Inkeys 插件（C#）的 dotnet new 模板：dotnet new inkeys-plugin。</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageTags>Inkeys;plugin;template</PackageTags>
+    <PackageOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts\packages\</PackageOutputPath>
+
+    <!-- 只打包模板文件，不生成、不带程序集。 -->
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeContentInPack>true</IncludeContentInPack>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <!-- .template.config 是以点开头的目录，默认会被打包排除。 -->
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <!-- 模板包没有 lib\ 目录，这是预期的。 -->
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="content\**\*" Exclude="content\**\bin\**;content\**\obj\**;content\**\out\**" Pack="true" PackagePath="content\" />
+  </ItemGroup>
+
+</Project>

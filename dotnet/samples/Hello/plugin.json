@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "id": "example.hello.csharp",
+  "name": "Hello 示例插件（C#）",
+  "description": "Inkeys 插件 SDK 的 C# 示例，与 C++ 版 Hello 逐项对等：演示启动、就绪、退出回调，日志、路径、宿主信息、任务与定时器服务，主栏组件、声明式设置项，以及策略开关。",
+  "version": "0.2.0",
+  "authors": [
+    { "name": "AlanCRL (Chen Runlin / Chen Yunlam) Studio" }
+  ],
+  "sdk": "0.2.0",
+  "settings": "settings.json",
+  "entry": {
+    "type": "dotnet",
+    "assembly": "bin/dotnet/Hello.dll"
+  },
+  "locales": {
+    "en-US": {
+      "name": "Hello Sample Plugin (C#)",
+      "description": "C# sample for the Inkeys plugin SDK, matching the C++ Hello item by item: lifecycle callbacks, the log, paths, host info, tasks and timer services, main bar components, declarative settings, and policy switches."
+    }
+  }
+}

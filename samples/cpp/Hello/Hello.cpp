@@ -3,7 +3,8 @@
 // 这个示例覆盖骨架阶段的全部回调与宿主服务：启动、就绪、退出三个回调，
 // 日志、路径、宿主信息、任务投递与定时器；主栏组件：注册两个按钮（一个 SVG 图标、
 // 一个 PNG 图标），响应点击，改按钮的选中、禁用状态与栏内文字；以及声明式设置项：
-// 九种条目各一例，读写取值，响应改动与按钮，改某一项的可用状态与说明文字。
+// 九种条目各一例，读写取值，响应改动与按钮，改某一项的可用状态与说明文字；策略开关：
+// 禁用“进入批注”与某个主栏按钮，并在不需要时解除。
 // 它同时是 Inkeys 插件框架验收用的被测对象，所以带有几个“开关文件”——在本插件的数据目录
 // （插件目录下的 Data\）里放一个指定名字的空文件，就会触发对应的行为。正常使用时不要放这些文件。
 //
@@ -27,9 +28,16 @@
 //   fault-failfast.flag        定时器回调里调用 __fastfail。这种情况宿主拦不住，
 //                              Inkeys 会崩溃，下次启动时本插件已被禁用。
 //   fault-shutdown-hang.flag   退出回调里睡 60 秒，模拟卡住。宿主不会等，仍按时退出。
+//   deny-annotation.flag       禁用功能点 annotation.enter（进入批注）：选择或穿透时不能开始批注，
+//                              已在某个批注工具时不能切到别的批注工具。删除文件即解除。白板不受影响。
+//   deny-button.flag           禁用一个主栏按钮（功能点 bar.button:<组件 ID>）：按钮灰显、点击无效。
+//                              文件内容写组件的完整 ID（UTF-8，首尾空白忽略），例如 Inkeys.Bar.Eraser、
+//                              Component.ShortcutButton.SystemTools.Explorer、example.hello.counter；
+//                              内容为空时禁用清空按钮 Inkeys.Bar.Clean。改内容即换一个按钮，删除文件即解除。
 //
 // fault-crash.flag 与 fault-failfast.flag 在定时器每次触发时都检查；定时器每 2 秒
-// 触发一次，共 5 次。
+// 触发一次，共 5 次。deny-annotation.flag 与 deny-button.flag 在启动时检查一次，
+// 之后每 0.5 秒检查一次（另一个定时器，一直运行）。插件停止时宿主会自动收回它的全部禁用。
 #include <inkeys/plugin/plugin.hpp>
 
 #include <intrin.h>
@@ -43,6 +51,8 @@ namespace
 	constexpr int kTimerFireLimit = 5;
 	constexpr uint32_t kPauseMs = 5000;      // pause 按钮被点后禁用多久
 	constexpr uint32_t kClickSleepMs = 5000; // click-sleep.flag 存在时点击回调睡多久
+	constexpr uint32_t kPolicyPollMs = 500;  // 检查策略开关文件的间隔
+	constexpr const wchar_t* kDefaultDeniedButton = L"Inkeys.Bar.Clean"; // deny-button.flag 内容为空时禁用的按钮
 
 	bool FileExists(const std::wstring& path) noexcept
 	{
@@ -60,6 +70,39 @@ namespace
 	const wchar_t* EnvironmentName(const inkeys::plugin::BarClick& click) noexcept
 	{
 		return click.InWhiteboard() ? L"白板主栏" : L"桌面主栏";
+	}
+
+	// 读一个小文本文件（UTF-8，最多 1 KiB），去掉 BOM 与首尾空白。读不了时返回空串。
+	std::wstring ReadTrimmedText(const std::wstring& path)
+	{
+		const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+			nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (file == INVALID_HANDLE_VALUE)
+			return {};
+		char buffer[1024]{};
+		DWORD read = 0;
+		const BOOL ok = ReadFile(file, buffer, sizeof(buffer), &read, nullptr);
+		CloseHandle(file);
+		if (!ok || read == 0)
+			return {};
+		std::string text(buffer, read);
+		if (text.rfind("\xEF\xBB\xBF", 0) == 0)
+			text.erase(0, 3);
+		std::wstring wide;
+		if (!text.empty())
+		{
+			const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+			if (length > 0)
+			{
+				wide.resize(static_cast<size_t>(length));
+				MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), length);
+			}
+		}
+		const size_t first = wide.find_first_not_of(L" \t\r\n");
+		if (first == std::wstring::npos)
+			return {};
+		const size_t last = wide.find_last_not_of(L" \t\r\n");
+		return wide.substr(first, last - first + 1);
 	}
 
 	// 数值转成文字，最多保留 4 位小数。
@@ -103,6 +146,11 @@ class HelloPlugin final : public inkeys::plugin::PluginBase
 		}
 
 		RegisterBarComponents();
+
+		// 策略开关：启动时按开关文件设一次，之后定时检查。定时器在启动回调里就可以建。
+		UpdatePolicy();
+		if (SetTimer(kPolicyPollMs, true, [this] { UpdatePolicy(); }) == 0)
+			Log().Warn(L"创建策略开关检查定时器失败");
 
 		// 设置项：启动回调里就可以读。各项的当前值写进日志（用户没改过时是声明里的默认值）。
 		for (const wchar_t* itemId : { L"greeting-enabled", L"greeting", L"mode", L"speed", L"count", L"ratio", L"last-test" })
@@ -260,6 +308,54 @@ class HelloPlugin final : public inkeys::plugin::PluginBase
 		}
 	}
 
+	// 按开关文件禁用或解除。PolicyToken 析构或 Revoke() 即解除；插件停止时宿主也会自动收回。
+	// 禁用失败（宿主没有这项能力、功能点不认识等）只记一次日志，直到开关文件被删掉或内容改变才再试。
+	void UpdatePolicy()
+	{
+		const bool denyAnnotation = HasFlag(L"deny-annotation.flag");
+		if (denyAnnotation && !annotationHandled_)
+		{
+			annotationHandled_ = true;
+			HRESULT error = S_OK;
+			annotationDeny_ = DenyFeature(INKEYS_FEATURE_ANNOTATION_ENTER, L"Hello 示例：deny-annotation.flag 存在", &error);
+			if (annotationDeny_)
+				Log().Info(L"已禁用进入批注（deny-annotation.flag）");
+			else
+				Log().Warn(L"禁用进入批注失败，HRESULT = " + Hex(error));
+		}
+		else if (!denyAnnotation && annotationHandled_)
+		{
+			annotationHandled_ = false;
+			if (annotationDeny_)
+				Log().Info(L"已解除进入批注的禁用");
+			annotationDeny_.Revoke();
+		}
+
+		std::wstring buttonId;
+		const bool denyButton = HasFlag(L"deny-button.flag");
+		if (denyButton)
+		{
+			buttonId = ReadTrimmedText(dataDirectory_ + L"deny-button.flag");
+			if (buttonId.empty())
+				buttonId = kDefaultDeniedButton;
+		}
+		if (buttonId == deniedButtonId_)
+			return;
+		// 开关文件被删掉，或换了一个按钮：先解除旧的。
+		if (buttonDeny_)
+			Log().Info(L"已解除主栏按钮 " + deniedButtonId_ + L" 的禁用");
+		buttonDeny_.Revoke();
+		deniedButtonId_ = buttonId;
+		if (buttonId.empty())
+			return;
+		HRESULT error = S_OK;
+		buttonDeny_ = DenyBarButton(buttonId, L"Hello 示例：deny-button.flag 存在", &error);
+		if (buttonDeny_)
+			Log().Info(L"已禁用主栏按钮 " + buttonId + L"（deny-button.flag）");
+		else
+			Log().Warn(L"禁用主栏按钮 " + buttonId + L" 失败，HRESULT = " + Hex(error));
+	}
+
 	bool HasFlag(const wchar_t* fileName) const
 	{
 		return !dataDirectory_.empty() && FileExists(dataDirectory_ + fileName);
@@ -273,6 +369,11 @@ class HelloPlugin final : public inkeys::plugin::PluginBase
 	inkeys::plugin::BarComponent pause_;
 	int clickCount_ = 0;
 	bool selected_ = false;
+
+	inkeys::plugin::PolicyToken annotationDeny_;
+	bool annotationHandled_ = false; // deny-annotation.flag 已处理过（无论禁用是否成功）
+	inkeys::plugin::PolicyToken buttonDeny_;
+	std::wstring deniedButtonId_;     // deny-button.flag 当前对应的按钮（已处理过）；空表示没有
 };
 
 INKEYS_PLUGIN_ENTRY(HelloPlugin)

@@ -6,7 +6,7 @@
 //      若把模板复制到了 SDK 仓库之外，还要改 InkeysPluginSdkPath。
 //   3. 本文件：插件类的名字与内容。
 //
-// 规则摘要（完整说明见 SDK 的 docs 目录与 AGENTS.md）：
+// 规则摘要（完整说明见 https://www.inkeys.top/plugin/ ）：
 //   - OnStartup / OnReady / OnShutdown 都在本插件专属的工作线程上依次执行，不会并发。
 //   - 回调要尽快返回；耗时工作放到自己的线程里做，做完用 Post 回到工作线程。
 //   - 自己创建的线程必须在 OnShutdown 里停掉，并且自己接住其中的异常。

@@ -1,0 +1,87 @@
+{
+  "$schema": "../../../schema/settings.schema.json",
+  "version": 1,
+  "items": [
+    { "type": "section", "title": { "zh-CN": "问候", "en-US": "Greeting" } },
+    {
+      "type": "note",
+      "text": {
+        "zh-CN": "这些设置项只用来演示九种条目类型：界面由 Inkeys 按本文件绘制，取值保存在插件数据目录的 settings.json 里。每次改动都会写进 Inkeys 的日志。",
+        "en-US": "These settings only demonstrate the nine item types: Inkeys draws them from this file and stores the values in settings.json in the plugin's data directory. Every change is written to the Inkeys log."
+      }
+    },
+    {
+      "id": "greeting-enabled",
+      "type": "toggle",
+      "title": { "zh-CN": "启用问候语", "en-US": "Enable the greeting" },
+      "description": { "zh-CN": "关闭后，下面的“问候语”一项不可编辑。", "en-US": "When off, the Greeting item below cannot be edited." },
+      "default": true
+    },
+    {
+      "id": "greeting",
+      "type": "text",
+      "title": { "zh-CN": "问候语", "en-US": "Greeting" },
+      "description": { "zh-CN": "回车或离开输入框时保存，最多 64 个字符。", "en-US": "Saved when you press Enter or leave the box; up to 64 characters." },
+      "maxLength": 64,
+      "default": "Hello"
+    },
+    {
+      "id": "mode",
+      "type": "select",
+      "title": { "zh-CN": "模式", "en-US": "Mode" },
+      "description": { "zh-CN": "下拉项保存的是选项的 value。", "en-US": "A select item stores the value of the chosen option." },
+      "default": "normal",
+      "options": [
+        { "value": "normal", "label": { "zh-CN": "普通", "en-US": "Normal" } },
+        { "value": "quiet", "label": { "zh-CN": "安静", "en-US": "Quiet" } },
+        { "value": "verbose", "label": { "zh-CN": "详细", "en-US": "Verbose" } }
+      ]
+    },
+    { "type": "section", "title": { "zh-CN": "数值", "en-US": "Numbers" } },
+    {
+      "id": "speed",
+      "type": "slider",
+      "title": { "zh-CN": "速度", "en-US": "Speed" },
+      "description": { "zh-CN": "滑块：0 到 10，步长 0.5，松手时保存。", "en-US": "Slider: 0 to 10 in steps of 0.5, saved when released." },
+      "min": 0,
+      "max": 10,
+      "step": 0.5,
+      "default": 1
+    },
+    {
+      "id": "count",
+      "type": "integer",
+      "title": { "zh-CN": "次数", "en-US": "Count" },
+      "description": { "zh-CN": "整数：1 到 10。", "en-US": "Integer: 1 to 10." },
+      "min": 1,
+      "max": 10,
+      "default": 3
+    },
+    {
+      "id": "ratio",
+      "type": "number",
+      "title": { "zh-CN": "比例", "en-US": "Ratio" },
+      "description": { "zh-CN": "数字：0 到 1，加减按钮每次 0.05。", "en-US": "Number: 0 to 1; the spin buttons step by 0.05." },
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "default": 0.5
+    },
+    { "type": "section", "title": { "zh-CN": "操作", "en-US": "Actions" } },
+    {
+      "id": "last-test",
+      "type": "text",
+      "title": { "zh-CN": "上次测试时间", "en-US": "Last test time" },
+      "description": { "zh-CN": "由下面的按钮写入；也可以手动修改。", "en-US": "Written by the button below; you can also edit it." },
+      "maxLength": 32,
+      "default": ""
+    },
+    {
+      "id": "test",
+      "type": "button",
+      "title": { "zh-CN": "写入当前时间", "en-US": "Write the current time" },
+      "description": { "zh-CN": "点击后插件把当前时间写进上面一项，并改写这段说明。", "en-US": "The plugin writes the current time into the item above and rewrites this description." },
+      "label": { "zh-CN": "测试", "en-US": "Test" }
+    }
+  ]
+}

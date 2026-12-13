@@ -1,0 +1,16 @@
+{
+  "$schema": "__INKEYS_SDK_DIR__/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "id": "example.template",
+  "name": "模板插件",
+  "description": "Inkeys 插件（C#）的空白模板。",
+  "version": "0.1.0",
+  "authors": [
+    { "name": "你的名字" }
+  ],
+  "sdk": "0.2.0",
+  "entry": {
+    "type": "dotnet",
+    "assembly": "bin/dotnet/InkeysPlugin1.dll"
+  }
+}

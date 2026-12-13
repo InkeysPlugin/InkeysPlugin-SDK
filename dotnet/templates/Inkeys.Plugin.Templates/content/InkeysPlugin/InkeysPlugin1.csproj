@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- 【改这里】插件 ID，必须与 plugin.json 里的 id 完全一致。 -->
+    <InkeysPluginId>example.template</InkeysPluginId>
+    <!-- 【改这里】插件类的完整类名（含命名空间）：SDK 据此生成入口。 -->
+    <InkeysPluginClass>InkeysPlugin1.TemplatePlugin</InkeysPluginClass>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Inkeys.Plugin" Version="0.2.0" />
+  </ItemGroup>
+
+  <!--
+    随插件携带的资源文件（例如主栏组件的图标）：加上 InkeysPluginContent，按原来的相对路径复制进插件目录。
+    <ItemGroup>
+      <None Update="icons\my-button.svg" InkeysPluginContent="true" />
+    </ItemGroup>
+  -->
+
+</Project>

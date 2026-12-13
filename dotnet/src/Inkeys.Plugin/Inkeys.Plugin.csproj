@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Inkeys 插件 SDK：C# 运行时库（NuGet 包 Inkeys.Plugin）。
+
+  包内容：
+    lib\net10.0\Inkeys.Plugin.dll（连同 XML 文档）
+    build\Inkeys.Plugin.props / .targets   生成入口类、生成前检查、生成后摆出标准插件目录
+    schema\*.json                          清单与设置声明的 JSON Schema（与 SDK 仓库 schema\ 同一份）
+
+  本机打包：dotnet pack -c Release，输出到 dotnet\artifacts\packages\（不发布到 nuget.org）。
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>Inkeys.Plugin</RootNamespace>
+    <AssemblyName>Inkeys.Plugin</AssemblyName>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+
+    <!-- 版本与接口版本（abi.h 的 INKEYS_PLUGIN_ABI_*）一致。 -->
+    <Version>0.2.0</Version>
+    <PackageId>Inkeys.Plugin</PackageId>
+    <Authors>AlanCRL (Chen Runlin / Chen Yunlam) Studio</Authors>
+    <Description>Inkeys 插件 SDK 的 C# 部分：以 .NET 10 编写 Inkeys 插件所需的接口声明、封装与生成目标。</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageTags>Inkeys;plugin</PackageTags>
+    <PackageOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts\packages\</PackageOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Update="build\Inkeys.Plugin.props" Pack="true" PackagePath="build\Inkeys.Plugin.props" />
+    <None Update="build\Inkeys.Plugin.targets" Pack="true" PackagePath="build\Inkeys.Plugin.targets" />
+    <None Include="..\..\..\schema\plugin.schema.json" Pack="true" PackagePath="schema\" Link="schema\plugin.schema.json" />
+    <None Include="..\..\..\schema\settings.schema.json" Pack="true" PackagePath="schema\" Link="schema\settings.schema.json" />
+  </ItemGroup>
+
+  <!--
+    dotnet\nuget.config 把全局包目录设成 dotnet\artifacts\nuget-cache\。同一版本号重新打包后，
+    删掉其中已解压的旧包，示例工程下次还原时就会取到新包。
+  -->
+  <Target Name="InkeysPluginClearLocalCache" AfterTargets="Pack">
+    <RemoveDir Directories="$(MSBuildThisFileDirectory)..\..\artifacts\nuget-cache\inkeys.plugin\$(Version)" />
+  </Target>
+
+</Project>

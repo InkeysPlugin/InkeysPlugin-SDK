@@ -81,7 +81,7 @@
       "required": [ "type" ],
       "properties": {
         "type": {
-          "description": "入口类型。native：原生 DLL；dotnet：托管程序集（保留，当前版本的宿主显示“此版本不支持”）；none：没有代码、只有声明式内容（保留）。",
+          "description": "入口类型。native：原生 DLL，按架构给出 win32、x64、arm64；dotnet：.NET 10 托管程序集，给出 assembly（需要 Windows 10 或更高版本与 .NET 10 运行时）；none：没有代码、只有声明式内容（保留）。",
           "type": "string",
           "enum": [ "native", "dotnet", "none" ]
         },
@@ -95,6 +95,10 @@
         },
         "arm64": {
           "description": "ARM64 的 DLL，相对插件目录的路径，例如 bin/arm64/MyPlugin.dll。",
+          "$ref": "#/definitions/relativePath"
+        },
+        "assembly": {
+          "description": "托管程序集（type 为 dotnet 时必填），相对插件目录的路径，例如 bin/dotnet/MyPlugin.dll。一个程序集供三种架构共用；C# SDK 的生成目标会把程序集与依赖摆在 bin/dotnet/ 下。",
           "$ref": "#/definitions/relativePath"
         }
       },
@@ -110,6 +114,15 @@
               { "required": [ "x64" ] },
               { "required": [ "arm64" ] }
             ]
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "dotnet" } },
+            "required": [ "type" ]
+          },
+          "then": {
+            "required": [ "assembly" ]
           }
         }
       ]

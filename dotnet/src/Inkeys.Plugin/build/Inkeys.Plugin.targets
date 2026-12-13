@@ -1,0 +1,341 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Inkeys 插件 SDK（C#）：共享的 MSBuild 目标。随 NuGet 包 Inkeys.Plugin 的 build\ 目录分发，
+  引用了这个包的工程会自动导入本文件（晚于工程本身）。
+
+  工程需要定义的属性：
+    InkeysPluginId      插件 ID，必须与 plugin.json 里的 id 完全一致
+    InkeysPluginClass   插件类的完整类名（含命名空间，不带 global::），它必须派生自 Inkeys.Plugin.PluginBase
+
+  本文件做的事：
+    1. 生成之前检查 InkeysPluginId（规则与宿主相同）、plugin.json（按 JSON 解析，读顶层 id 与 entry.type、entry.assembly）与目标框架。
+    2. 按 InkeysPluginClass 生成入口类 Inkeys.Plugin.Generated.PluginEntry（作用等同 C++ 的 INKEYS_PLUGIN_ENTRY）。
+    3. 生成之后把产物摆成标准插件目录：
+         <布局目录>\plugin.json
+         <布局目录>\settings.json        （工程目录下有才复制）
+         <布局目录>\icon.png             （工程目录下有才复制）
+         <布局目录>\<相对路径>           （工程里标了 InkeysPluginContent 的文件，如主栏组件的图标）
+         <布局目录>\bin\dotnet\...       （生成输出目录的全部内容：程序集、.deps.json、.runtimeconfig.json、.pdb、
+                                          私有依赖，含 Inkeys.Plugin.dll）
+         <布局目录>\Data\
+       每次摆放后把复制过的文件清单记在 obj 下；下一次生成时，上次复制过、这次不再复制的旧文件会从布局目录删掉
+       （只删 SDK 自己复制过的文件，不碰 Data\ 与其他文件）。
+
+  随插件携带的资源文件：给它加上元数据 InkeysPluginContent=true（SDK 风格的工程里非代码文件默认就是 None 项），例如
+      <None Update="icons\call.svg" InkeysPluginContent="true" />
+  生成之后它会出现在 <布局目录>\icons\call.svg。路径必须在工程目录之内。
+
+  不想带进插件目录的依赖包文件：依赖包的 contentFiles 会被复制进生成输出目录，从而进入 bin\dotnet\。
+  在包引用上排除 contentFiles 即可，例如
+      <PackageReference Include="SecRandom.Integration.Client" Version="1.2.0" ExcludeAssets="contentFiles" />
+  其余不想要的输出文件可以写进属性 InkeysPluginLayoutExclude（相对生成输出目录，可用通配符，多个用分号隔开、不加空格），例如
+      <InkeysPluginLayoutExclude>*.official-proof.json;*.xml</InkeysPluginLayoutExclude>
+-->
+<Project>
+
+  <PropertyGroup>
+    <InkeysPluginManifestFile Condition="'$(InkeysPluginManifestFile)'==''">$(MSBuildProjectDirectory)\plugin.json</InkeysPluginManifestFile>
+    <InkeysPluginSettingsFile Condition="'$(InkeysPluginSettingsFile)'==''">$(MSBuildProjectDirectory)\settings.json</InkeysPluginSettingsFile>
+    <InkeysPluginIconFile Condition="'$(InkeysPluginIconFile)'==''">$(MSBuildProjectDirectory)\icon.png</InkeysPluginIconFile>
+    <!-- 插件 ID 规则（与宿主的 IsValidPluginId 相同）：点分、至少两段、每段只含 ASCII 字母数字与 - _，总长不超过 128；
+         首段不得是 Inkeys、Component（不区分大小写，留给宿主）或 Windows 保留设备名（CON、PRN、AUX、NUL、COM1-9、LPT1-9）。 -->
+    <InkeysPluginIdPattern>^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$</InkeysPluginIdPattern>
+    <InkeysPluginIdReservedPattern>^(?i:inkeys|component|con|prn|aux|nul|com[1-9]|lpt[1-9])\.</InkeysPluginIdReservedPattern>
+    <InkeysPluginIdMaxLength>128</InkeysPluginIdMaxLength>
+    <!-- 插件目录里放托管程序集的子目录，与 plugin.json 的 entry.assembly 对应。 -->
+    <InkeysPluginManagedDir>bin\dotnet</InkeysPluginManagedDir>
+
+    <!-- 输出根目录：解决方案目录下的 out\；不经解决方案、直接生成工程时退回工程目录下的 out\。 -->
+    <InkeysPluginOutRoot Condition="'$(InkeysPluginOutRoot)'=='' and '$(SolutionDir)'!='' and '$(SolutionDir)'!='*Undefined*'">$(SolutionDir)out\</InkeysPluginOutRoot>
+    <InkeysPluginOutRoot Condition="'$(InkeysPluginOutRoot)'==''">$(MSBuildProjectDirectory)\out\</InkeysPluginOutRoot>
+
+    <!-- 工程目录下的 out\ 是布局输出，不能被当作工程的源文件或资源。 -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);out\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <!-- 工程旁的用户属性文件（不进版本库），可在其中设置 InkeysDebugExe、InkeysPluginLayoutDir。 -->
+  <Import Project="$(MSBuildProjectDirectory)\Inkeys.Plugin.user.props"
+          Condition="Exists('$(MSBuildProjectDirectory)\Inkeys.Plugin.user.props')" />
+
+  <PropertyGroup>
+    <!-- 布局目录：生成之后摆好的标准插件目录（不带结尾反斜杠），目录名等于插件 ID。 -->
+    <InkeysPluginLayoutDir Condition="'$(InkeysPluginLayoutDir)'==''">$(InkeysPluginOutRoot)$(Configuration)\$(InkeysPluginId)</InkeysPluginLayoutDir>
+
+    <!-- 调试用的 Inkeys.exe：用户属性文件里的 InkeysDebugExe 优先，其次是环境变量 INKEYS_DEBUG_EXE。 -->
+    <InkeysDebugExe Condition="'$(InkeysDebugExe)'==''">$(INKEYS_DEBUG_EXE)</InkeysDebugExe>
+    <!-- 去掉可能连带写进来的引号。 -->
+    <InkeysDebugExe>$(InkeysDebugExe.Replace('&quot;', '').Trim())</InkeysDebugExe>
+  </PropertyGroup>
+
+  <!--
+    读取 plugin.json：按 JSON 严格解析（只依赖 netstandard，Visual Studio 与 dotnet 命令行里的 MSBuild 都能用），
+    输出顶层 id 与 entry.type、entry.assembly（缺少或不是字符串时为空）。不是合法 JSON 时 ParseError 为原因。
+  -->
+  <UsingTask TaskName="InkeysPluginReadManifest" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <File ParameterType="System.String" Required="true" />
+      <ParseError ParameterType="System.String" Output="true" />
+      <Id ParameterType="System.String" Output="true" />
+      <EntryType ParameterType="System.String" Output="true" />
+      <EntryAssembly ParameterType="System.String" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.Text" />
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        ParseError = string.Empty; Id = string.Empty; EntryType = string.Empty; EntryAssembly = string.Empty;
+        string text = System.IO.File.ReadAllText(File);
+        int p = text.Length > 0 && text[0] == '\uFEFF' ? 1 : 0;
+        Regex number = new Regex(@"\G-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?");
+        Func<string, Exception> fail = message => new FormatException(message + " (offset " + p + ")");
+        Action skip = () => { while (p < text.Length && (text[p] == ' ' || text[p] == '\t' || text[p] == '\r' || text[p] == '\n')) p++; };
+        Action<char> expect = c => { skip(); if (p >= text.Length || text[p] != c) throw fail("expected '" + c + "'"); p++; };
+        Func<string> readString = () =>
+        {
+          expect('"');
+          var builder = new StringBuilder();
+          while (true)
+          {
+            if (p >= text.Length) throw fail("unterminated string");
+            char c = text[p++];
+            if (c == '"') return builder.ToString();
+            if (c < ' ') throw fail("control character in string");
+            if (c != '\\') { builder.Append(c); continue; }
+            if (p >= text.Length) throw fail("unterminated escape");
+            char e = text[p++];
+            if (e == '"' || e == '\\' || e == '/') builder.Append(e);
+            else if (e == 'b') builder.Append('\b');
+            else if (e == 'f') builder.Append('\f');
+            else if (e == 'n') builder.Append('\n');
+            else if (e == 'r') builder.Append('\r');
+            else if (e == 't') builder.Append('\t');
+            else if (e == 'u' && p + 4 <= text.Length && Regex.IsMatch(text.Substring(p, 4), "^[0-9A-Fa-f]{4}$"))
+            { builder.Append((char)Convert.ToInt32(text.Substring(p, 4), 16)); p += 4; }
+            else throw fail("invalid escape");
+          }
+        };
+        Func<int, object> readValue = null;
+        readValue = depth =>
+        {
+          if (depth > 64) throw fail("nested too deeply");
+          skip();
+          if (p >= text.Length) throw fail("unexpected end");
+          char c = text[p];
+          if (c == '{')
+          {
+            p++;
+            var map = new Dictionary<string, object>(StringComparer.Ordinal);
+            skip();
+            if (p < text.Length && text[p] == '}') { p++; return map; }
+            while (true)
+            {
+              string key = readString();
+              expect(':');
+              map[key] = readValue(depth + 1);
+              skip();
+              if (p < text.Length && text[p] == ',') { p++; continue; }
+              expect('}');
+              return map;
+            }
+          }
+          if (c == '[')
+          {
+            p++;
+            var list = new List<object>();
+            skip();
+            if (p < text.Length && text[p] == ']') { p++; return list; }
+            while (true)
+            {
+              list.Add(readValue(depth + 1));
+              skip();
+              if (p < text.Length && text[p] == ',') { p++; continue; }
+              expect(']');
+              return list;
+            }
+          }
+          if (c == '"') return readString();
+          foreach (string literal in new[] { "true", "false", "null" })
+            if (string.CompareOrdinal(text, p, literal, 0, literal.Length) == 0) { p += literal.Length; return literal; }
+          Match match = number.Match(text, p);
+          if (match.Success && match.Length > 0) { p += match.Length; return 0.0; }
+          throw fail("unexpected character");
+        };
+        try
+        {
+          object root = readValue(0);
+          skip();
+          if (p != text.Length) throw fail("trailing content");
+          var top = root as Dictionary<string, object>;
+          if (top == null) throw fail("root is not an object");
+          object value;
+          if (top.TryGetValue("id", out value)) Id = value as string ?? string.Empty;
+          if (top.TryGetValue("entry", out value) && value is Dictionary<string, object>)
+          {
+            var entry = (Dictionary<string, object>)value;
+            if (entry.TryGetValue("type", out value)) EntryType = value as string ?? string.Empty;
+            if (entry.TryGetValue("assembly", out value)) EntryAssembly = value as string ?? string.Empty;
+          }
+        }
+        catch (FormatException exception)
+        {
+          ParseError = exception.Message;
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <!-- 生成之前的检查 -->
+  <Target Name="InkeysPluginValidate" BeforeTargets="PrepareForBuild" Condition="'$(TargetFramework)'!=''">
+    <Error Condition="'$(InkeysPluginId)'==''"
+           Text="Inkeys 插件：工程没有定义 InkeysPluginId。请在 .csproj 里加上 &lt;InkeysPluginId&gt;你的插件ID&lt;/InkeysPluginId&gt;，并与 plugin.json 里的 id 保持一致。" />
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(InkeysPluginId)', '$(InkeysPluginIdPattern)'))
+                      or $([System.Text.RegularExpressions.Regex]::IsMatch('$(InkeysPluginId)', '$(InkeysPluginIdReservedPattern)'))
+                      or $(InkeysPluginId.Length) &gt; $(InkeysPluginIdMaxLength)"
+           Text="Inkeys 插件：InkeysPluginId“$(InkeysPluginId)”不是合法的插件 ID。规则：点分、至少两段、每段只含 ASCII 字母数字和 - _，总长不超过 128；首段不得是 Inkeys、Component 或 Windows 保留设备名（CON、PRN、AUX、NUL、COM1-9、LPT1-9）。" />
+    <Error Condition="'$(InkeysPluginGenerateEntry)'!='false' and '$(InkeysPluginClass)'==''"
+           Text="Inkeys 插件：工程没有定义 InkeysPluginClass。请在 .csproj 里加上 &lt;InkeysPluginClass&gt;命名空间.插件类名&lt;/InkeysPluginClass&gt;，该类必须派生自 Inkeys.Plugin.PluginBase 并有公开的无参构造函数。" />
+    <Error Condition="'$([MSBuild]::GetTargetFrameworkVersion(`$(TargetFramework)`))'!='10.0'"
+           Text="Inkeys 插件：目标框架必须是 net10.0（当前是 $(TargetFramework)）。Inkeys 进程内只有一份 .NET 10 运行时，所有 C# 插件共用。" />
+    <Error Condition="!Exists('$(InkeysPluginManifestFile)')"
+           Text="Inkeys 插件：找不到清单文件 $(InkeysPluginManifestFile)。每个插件工程的目录下都要有一份 plugin.json。" />
+
+    <!-- 核对 plugin.json 的实际字段（顶层 id、entry.type、entry.assembly）；宿主加载时还会完整校验一遍清单。 -->
+    <InkeysPluginReadManifest File="$(InkeysPluginManifestFile)" Condition="Exists('$(InkeysPluginManifestFile)')">
+      <Output TaskParameter="ParseError" PropertyName="_InkeysPluginManifestError" />
+      <Output TaskParameter="Id" PropertyName="_InkeysPluginManifestId" />
+      <Output TaskParameter="EntryType" PropertyName="_InkeysPluginManifestEntryType" />
+      <Output TaskParameter="EntryAssembly" PropertyName="_InkeysPluginManifestAssembly" />
+    </InkeysPluginReadManifest>
+    <Error Condition="'$(_InkeysPluginManifestError)'!=''"
+           Text="Inkeys 插件：plugin.json 不是合法的 JSON：$(_InkeysPluginManifestError)" />
+    <PropertyGroup>
+      <_InkeysPluginIdMatches>$([System.String]::Equals('$(_InkeysPluginManifestId)', '$(InkeysPluginId)', System.StringComparison.Ordinal))</_InkeysPluginIdMatches>
+      <_InkeysPluginTypeMatches>$([System.String]::Equals('$(_InkeysPluginManifestEntryType)', 'dotnet', System.StringComparison.Ordinal))</_InkeysPluginTypeMatches>
+      <_InkeysPluginAssemblyMatches>$([System.String]::Equals('$(_InkeysPluginManifestAssembly.Replace('\', '/'))', 'bin/dotnet/$(TargetFileName)', System.StringComparison.Ordinal))</_InkeysPluginAssemblyMatches>
+    </PropertyGroup>
+    <Error Condition="'$(_InkeysPluginManifestError)'=='' and '$(_InkeysPluginIdMatches)'!='True'"
+           Text="Inkeys 插件：plugin.json 里的 id 与工程的 InkeysPluginId“$(InkeysPluginId)”不一致。两处必须完全相同（区分大小写），因为插件目录名必须等于插件 ID。" />
+    <Error Condition="'$(_InkeysPluginManifestError)'=='' and '$(_InkeysPluginTypeMatches)'!='True'"
+           Text="Inkeys 插件：plugin.json 的 entry.type 必须是 &quot;dotnet&quot;。" />
+    <Error Condition="'$(_InkeysPluginManifestError)'=='' and '$(_InkeysPluginAssemblyMatches)'!='True'"
+           Text="Inkeys 插件：plugin.json 的 entry.assembly 必须是 &quot;bin/dotnet/$(TargetFileName)&quot;（生成之后程序集摆在插件目录的 bin\dotnet\ 下）。" />
+  </Target>
+
+  <!-- 入口类的源码。$(InkeysPluginClass) 在生成时代入；文本里不能出现 MSBuild 的 @( 与 %(。 -->
+  <PropertyGroup>
+    <_InkeysPluginEntryCode><![CDATA[// <auto-generated/>
+// 由 Inkeys.Plugin 的生成目标按工程属性 InkeysPluginClass 生成，作用等同 C++ SDK 的 INKEYS_PLUGIN_ENTRY。不要手改。
+#nullable enable
+
+namespace Inkeys.Plugin.Generated
+{
+    /// <summary>Inkeys 取函数指针用的固定入口（调用约定 cdecl，签名与 abi.h 的两个导出函数相同）。</summary>
+    [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
+    public static class PluginEntry
+    {
+        /// <summary>对应 abi.h 的 InkeysPluginGetAbiVersion：void (InkeysPluginAbiVersion* version)。</summary>
+        [global::System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new global::System.Type[] { typeof(global::System.Runtime.CompilerServices.CallConvCdecl) })]
+        public static void GetAbiVersion(nint version)
+        {
+            global::Inkeys.Plugin.Hosting.PluginEntryHelper.GetAbiVersion(version);
+        }
+
+        /// <summary>对应 abi.h 的 InkeysPluginCreate：HRESULT (IInkeysHost* host, IInkeysPlugin** plugin)。</summary>
+        [global::System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new global::System.Type[] { typeof(global::System.Runtime.CompilerServices.CallConvCdecl) })]
+        public static int Create(nint host, nint plugin)
+        {
+            return global::Inkeys.Plugin.Hosting.PluginEntryHelper.Create(host, plugin, static () => new global::$(InkeysPluginClass)());
+        }
+    }
+}
+]]></_InkeysPluginEntryCode>
+  </PropertyGroup>
+
+  <!-- 生成入口类 -->
+  <Target Name="InkeysPluginGenerateEntry" BeforeTargets="CoreCompile" DependsOnTargets="PrepareForBuild"
+          Condition="'$(InkeysPluginGenerateEntry)'!='false' and '$(TargetFramework)'!=''">
+    <PropertyGroup>
+      <_InkeysPluginEntryFile>$(IntermediateOutputPath)Inkeys.Plugin.Entry.g.cs</_InkeysPluginEntryFile>
+    </PropertyGroup>
+    <!-- 整段文本先转义，免得其中的分号被当作分隔符拆成多行。 -->
+    <WriteLinesToFile File="$(_InkeysPluginEntryFile)"
+                      Lines="$([MSBuild]::Escape($(_InkeysPluginEntryCode)))"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Compile Include="$(_InkeysPluginEntryFile)" />
+      <FileWrites Include="$(_InkeysPluginEntryFile)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- 生成之后摆成标准插件目录 -->
+  <Target Name="InkeysPluginLayout" AfterTargets="Build" Condition="'$(InkeysPluginSkipLayout)'!='true' and '$(TargetFramework)'!=''">
+    <!--
+      排除模式要先拼上生成输出目录再展开通配符（工程里直接写成项会按工程目录展开，匹配不到就消失）。
+      属性函数的返回值里的分号会被转义成普通字符，所以要 Unescape 一次，分号才重新成为分隔符。
+    -->
+    <PropertyGroup>
+      <_InkeysPluginLayoutExcludeFull Condition="'$(InkeysPluginLayoutExclude.Trim())'!=''">$(OutDir)$([MSBuild]::Unescape($(InkeysPluginLayoutExclude.Trim().Replace(';', ';$(OutDir)'))))</_InkeysPluginLayoutExcludeFull>
+    </PropertyGroup>
+    <ItemGroup>
+      <_InkeysPluginRootFile Include="$(InkeysPluginManifestFile)" />
+      <_InkeysPluginRootFile Include="$(InkeysPluginSettingsFile)" Condition="Exists('$(InkeysPluginSettingsFile)')" />
+      <_InkeysPluginRootFile Include="$(InkeysPluginIconFile)" Condition="Exists('$(InkeysPluginIconFile)')" />
+      <_InkeysPluginContentFile Include="@(None)" Condition="'%(None.InkeysPluginContent)'=='true'" />
+      <_InkeysPluginContentFile Include="@(Content)" Condition="'%(Content.InkeysPluginContent)'=='true'" />
+      <_InkeysPluginOutputFile Include="$(OutDir)**\*" Exclude="$(_InkeysPluginLayoutExcludeFull)" />
+    </ItemGroup>
+    <!-- 资源文件按工程里写的相对路径摆放；绝对路径或带 .. 的路径会落到插件目录之外，直接报错。 -->
+    <Error Condition="$([System.IO.Path]::IsPathRooted('%(_InkeysPluginContentFile.Identity)')) or $([System.String]::Copy('%(_InkeysPluginContentFile.Identity)').Contains('..'))"
+           Text="Inkeys 插件：资源文件“%(_InkeysPluginContentFile.Identity)”不在工程目录之内。标了 InkeysPluginContent 的文件必须用工程目录内的相对路径。" />
+
+    <!--
+      本次要复制到的全部目标路径；与上次记下的清单比较，上次复制过、这次不再复制的文件从布局目录删掉。
+      只删清单里、且在布局目录之内、不在 Data\ 下的文件：布局目录换了位置时旧清单里的路径都不在新目录内，一个也不删。
+    -->
+    <PropertyGroup>
+      <_InkeysPluginLayoutRecord>$(IntermediateOutputPath)Inkeys.Plugin.Layout.txt</_InkeysPluginLayoutRecord>
+      <_InkeysPluginLayoutPrefix>$([System.IO.Path]::GetFullPath('$(InkeysPluginLayoutDir)'))\</_InkeysPluginLayoutPrefix>
+    </PropertyGroup>
+    <ItemGroup>
+      <_InkeysPluginLayoutTarget Include="@(_InkeysPluginRootFile->'$(_InkeysPluginLayoutPrefix)%(Filename)%(Extension)')" />
+      <_InkeysPluginLayoutTarget Include="@(_InkeysPluginContentFile->'$(_InkeysPluginLayoutPrefix)%(RelativeDir)%(Filename)%(Extension)')" />
+      <_InkeysPluginLayoutTarget Include="@(_InkeysPluginOutputFile->'$(_InkeysPluginLayoutPrefix)$(InkeysPluginManagedDir)\%(RecursiveDir)%(Filename)%(Extension)')" />
+    </ItemGroup>
+    <ReadLinesFromFile File="$(_InkeysPluginLayoutRecord)" Condition="Exists('$(_InkeysPluginLayoutRecord)')">
+      <Output TaskParameter="Lines" ItemName="_InkeysPluginLayoutPrevious" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <_InkeysPluginLayoutStale Include="@(_InkeysPluginLayoutPrevious)" Exclude="@(_InkeysPluginLayoutTarget)" />
+      <_InkeysPluginLayoutStaleSafe Include="@(_InkeysPluginLayoutStale)"
+                                    Condition="$([System.String]::Copy('%(FullPath)').StartsWith('$(_InkeysPluginLayoutPrefix)', System.StringComparison.OrdinalIgnoreCase))
+                                               and !$([System.String]::Copy('%(FullPath)').StartsWith('$(_InkeysPluginLayoutPrefix)Data\', System.StringComparison.OrdinalIgnoreCase))
+                                               and !$([System.String]::Copy('%(FullPath)').Contains('..'))" />
+    </ItemGroup>
+    <Delete Files="@(_InkeysPluginLayoutStaleSafe)" ContinueOnError="WarnAndContinue" />
+
+    <MakeDir Directories="$(InkeysPluginLayoutDir)\Data" />
+    <Copy SourceFiles="@(_InkeysPluginRootFile)"
+          DestinationFolder="$(InkeysPluginLayoutDir)"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_InkeysPluginContentFile)"
+          DestinationFiles="@(_InkeysPluginContentFile->'$(InkeysPluginLayoutDir)\%(RelativeDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <!-- Inkeys 正在运行并已加载本插件时程序集被锁住，这一步会失败：先退出 Inkeys 再生成。 -->
+    <Copy SourceFiles="@(_InkeysPluginOutputFile)"
+          DestinationFiles="@(_InkeysPluginOutputFile->'$(InkeysPluginLayoutDir)\$(InkeysPluginManagedDir)\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+
+    <!-- 记下这次复制过的文件，供下一次生成清理。 -->
+    <WriteLinesToFile File="$(_InkeysPluginLayoutRecord)" Lines="@(_InkeysPluginLayoutTarget)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+
+    <Message Importance="high" Text="Inkeys 插件目录：$(InkeysPluginLayoutDir)" />
+    <Message Importance="high"
+             Condition="'$(BuildingInsideVisualStudio)'=='true' and '$(InkeysDebugExe)'==''"
+             Text="Inkeys 插件：还没有配置调试用的 Inkeys.exe。请设置环境变量 INKEYS_DEBUG_EXE，或在工程旁新建 Inkeys.Plugin.user.props 设置 InkeysDebugExe，之后才能按 F5 调试。" />
+  </Target>
+
+</Project>
