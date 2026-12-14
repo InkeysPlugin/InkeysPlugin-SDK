@@ -4,7 +4,7 @@
 
   生成之前先在 SDK 仓库的 dotnet\ 目录打包运行时库：
       dotnet pack src\Inkeys.Plugin -c Release
-  本工程经 dotnet\nuget.config 的本机包源 artifacts\packages\ 引用它，生成之后的插件目录在 out\<配置>\example.hello.csharp\。
+  本工程经 samples\csharp\nuget.config 的本机包源 dotnet\artifacts\packages\ 引用它，生成之后的插件目录在 out\<配置>\example.hello.csharp\。
 -->
 <Project Sdk="Microsoft.NET.Sdk">
 

@@ -9,9 +9,10 @@ include\inkeys\plugin\   二进制接口 abi.h（Inkeys 与插件之间唯一的
 build\                   共享的 MSBuild 属性与目标：包含路径、输出目录、生成前检查、摆放插件目录、一键调试
 schema\                  清单 plugin.json 与设置声明 settings.json 的 JSON Schema
 samples\cpp\Hello\       示例插件，覆盖全部回调与宿主服务
+samples\csharp\Hello\    C# 版示例插件，与 C++ 版逐项对等
 templates\cpp\PluginTemplate\   空白插件工程，复制即用
 dotnet\                  C# 部分：src\Inkeys.Plugin\（NuGet 包 Inkeys.Plugin：接口声明、封装与生成目标）、
-                         samples\Hello\（C# 版示例）、templates\Inkeys.Plugin.Templates\（dotnet new inkeys-plugin 模板包）
+                         templates\Inkeys.Plugin.Templates\（dotnet new inkeys-plugin 模板包）
 ```
 
 C# 部分的包只在本机生成，不发布到 nuget.org。在 `dotnet\` 目录下：
