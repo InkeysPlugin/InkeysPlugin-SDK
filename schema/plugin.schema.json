@@ -60,7 +60,7 @@
       "type": "string"
     },
     "icon": {
-      "description": "图标文件，相对插件目录的路径，例如 icon.png。",
+      "description": "插件图标，相对插件目录的路径，.svg 或 .png（与主栏组件图标的格式和大小上限相同），例如 icon.png。Inkeys 设置的插件页在插件那一行的左侧按原色显示；不写时显示默认图标。",
       "$ref": "#/definitions/relativePath"
     },
     "settings": {
